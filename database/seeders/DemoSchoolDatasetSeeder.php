@@ -29,7 +29,6 @@ class DemoSchoolDatasetSeeder extends Seeder
         $this->command?->info('✅ Demo dataset ready.');
         $this->command?->info('   School code: GV-DEMO | Branch: GV-DEMO-MAIN');
         $this->command?->info('   School logins: *@greenvalley.demo / Admin@123');
-        $this->command?->info('   Platform admins: superadmin@school.com | admin@school.com / Admin@123');
         $this->command?->info('   Company portal: company.admin@demo.com / Admin@123');
     }
 }

@@ -183,6 +183,8 @@ class DashboardController extends Controller
     /**
      * Students and teachers whose birthday is today, scoped to the dashboard branches.
      */
+    private const UPCOMING_BIRTHDAY_LIMIT = 5;
+
     private function getTodayBirthdays($branchIds): array
     {
         $today = Carbon::today();
@@ -191,6 +193,9 @@ class DashboardController extends Controller
             'label' => $today->format('l, M j'),
             'students' => [],
             'teachers' => [],
+            'students_upcoming' => false,
+            'teachers_upcoming' => false,
+            'upcoming_limit' => self::UPCOMING_BIRTHDAY_LIMIT,
         ];
 
         $branchIdsArray = is_array($branchIds) ? $branchIds : [];
@@ -198,25 +203,79 @@ class DashboardController extends Controller
             return $empty;
         }
 
+        $students = $this->mapStudentBirthdays(
+            $this->studentBirthdayQuery($branchIdsArray)
+                ->whereMonth('students.date_of_birth', $today->month)
+                ->whereDay('students.date_of_birth', $today->day)
+                ->orderBy('users.first_name')
+                ->orderBy('users.last_name')
+                ->get(),
+            $today,
+            false
+        );
+
+        $teachers = $this->mapTeacherBirthdays(
+            $this->teacherBirthdayQuery($branchIdsArray)
+                ->whereMonth('teachers.date_of_birth', $today->month)
+                ->whereDay('teachers.date_of_birth', $today->day)
+                ->orderBy('users.first_name')
+                ->orderBy('users.last_name')
+                ->get(),
+            $today,
+            false
+        );
+
+        $studentsUpcoming = false;
+        $teachersUpcoming = false;
+
+        if ($students === []) {
+            $students = $this->mapStudentBirthdays(
+                $this->upcomingBirthdayQuery($this->studentBirthdayQuery($branchIdsArray), 'students.date_of_birth', $today)
+                    ->orderBy('users.first_name')
+                    ->orderBy('users.last_name')
+                    ->limit(self::UPCOMING_BIRTHDAY_LIMIT)
+                    ->get(),
+                $today,
+                true
+            );
+            $studentsUpcoming = $students !== [];
+        }
+
+        if ($teachers === []) {
+            $teachers = $this->mapTeacherBirthdays(
+                $this->upcomingBirthdayQuery($this->teacherBirthdayQuery($branchIdsArray), 'teachers.date_of_birth', $today)
+                    ->orderBy('users.first_name')
+                    ->orderBy('users.last_name')
+                    ->limit(self::UPCOMING_BIRTHDAY_LIMIT)
+                    ->get(),
+                $today,
+                true
+            );
+            $teachersUpcoming = $teachers !== [];
+        }
+
+        return [
+            'date' => $today->toDateString(),
+            'label' => $today->format('l, M j'),
+            'students' => $students,
+            'teachers' => $teachers,
+            'students_upcoming' => $studentsUpcoming,
+            'teachers_upcoming' => $teachersUpcoming,
+            'upcoming_limit' => self::UPCOMING_BIRTHDAY_LIMIT,
+        ];
+    }
+
+    private function studentBirthdayQuery(array $branchIdsArray)
+    {
         $gradeLabelSql = Schema::hasTable('grades')
             ? 'COALESCE((SELECT g.label FROM grades g WHERE g.value = students.grade AND g.school_id = students.school_id LIMIT 1), CONCAT("Grade ", students.grade))'
             : 'CONCAT("Grade ", students.grade)';
 
-        $studentQuery = DB::table('students')
+        $query = DB::table('students')
             ->join('users', 'students.user_id', '=', 'users.id')
             ->whereIn('students.branch_id', $branchIdsArray)
             ->where('students.student_status', 'Active')
-            ->whereNotNull('students.date_of_birth');
-
-        if (Schema::hasColumn('students', 'deleted_at')) {
-            $studentQuery->whereNull('students.deleted_at');
-        }
-
-        $students = $studentQuery
-            ->whereMonth('students.date_of_birth', $today->month)
-            ->whereDay('students.date_of_birth', $today->day)
-            ->orderBy('users.first_name')
-            ->orderBy('users.last_name')
+            ->whereNotNull('students.date_of_birth')
             ->select(
                 'students.id',
                 'students.admission_number',
@@ -226,38 +285,22 @@ class DashboardController extends Controller
                 'users.first_name',
                 'users.last_name',
                 DB::raw($gradeLabelSql.' as grade_label')
-            )
-            ->get()
-            ->map(function ($row) {
-                $dob = Carbon::parse($row->date_of_birth);
+            );
 
-                return [
-                    'id' => $row->id,
-                    'name' => trim(($row->first_name ?? '').' '.($row->last_name ?? '')),
-                    'admission_number' => $row->admission_number,
-                    'grade' => $row->grade_label ?: ($row->grade ? 'Grade '.$row->grade : null),
-                    'section' => $row->section,
-                    'age' => $dob->age,
-                ];
-            })
-            ->values()
-            ->all();
+        if (Schema::hasColumn('students', 'deleted_at')) {
+            $query->whereNull('students.deleted_at');
+        }
 
-        $teacherQuery = DB::table('teachers')
+        return $query;
+    }
+
+    private function teacherBirthdayQuery(array $branchIdsArray)
+    {
+        $query = DB::table('teachers')
             ->join('users', 'teachers.user_id', '=', 'users.id')
             ->whereIn('teachers.branch_id', $branchIdsArray)
             ->where('teachers.teacher_status', 'Active')
-            ->whereNotNull('teachers.date_of_birth');
-
-        if (Schema::hasColumn('teachers', 'deleted_at')) {
-            $teacherQuery->whereNull('teachers.deleted_at');
-        }
-
-        $teachers = $teacherQuery
-            ->whereMonth('teachers.date_of_birth', $today->month)
-            ->whereDay('teachers.date_of_birth', $today->day)
-            ->orderBy('users.first_name')
-            ->orderBy('users.last_name')
+            ->whereNotNull('teachers.date_of_birth')
             ->select(
                 'teachers.id',
                 'teachers.employee_id',
@@ -265,28 +308,95 @@ class DashboardController extends Controller
                 'teachers.date_of_birth',
                 'users.first_name',
                 'users.last_name'
-            )
-            ->get()
-            ->map(function ($row) {
-                $dob = Carbon::parse($row->date_of_birth);
+            );
 
-                return [
+        if (Schema::hasColumn('teachers', 'deleted_at')) {
+            $query->whereNull('teachers.deleted_at');
+        }
+
+        return $query;
+    }
+
+    private function upcomingBirthdayQuery($query, string $dobColumn, Carbon $today)
+    {
+        $monthDay = $today->format('m-d');
+
+        return $query
+            ->whereRaw("DATE_FORMAT({$dobColumn}, '%m-%d') <> ?", [$monthDay])
+            ->orderByRaw(
+                "CASE WHEN DATE_FORMAT({$dobColumn}, '%m-%d') > ? THEN 0 ELSE 1 END",
+                [$monthDay]
+            )
+            ->orderByRaw("DATE_FORMAT({$dobColumn}, '%m-%d')");
+    }
+
+    private function mapStudentBirthdays($rows, Carbon $today, bool $upcoming): array
+    {
+        return collect($rows)
+            ->map(function ($row) use ($today, $upcoming) {
+                $dob = Carbon::parse($row->date_of_birth);
+                $payload = [
+                    'id' => $row->id,
+                    'name' => trim(($row->first_name ?? '').' '.($row->last_name ?? '')),
+                    'admission_number' => $row->admission_number,
+                    'grade' => $row->grade_label ?: ($row->grade ? 'Grade '.$row->grade : null),
+                    'section' => $row->section,
+                    'age' => $dob->age,
+                ];
+
+                return $upcoming ? array_merge($payload, $this->upcomingBirthdayMeta($dob, $today)) : $payload;
+            })
+            ->values()
+            ->all();
+    }
+
+    private function mapTeacherBirthdays($rows, Carbon $today, bool $upcoming): array
+    {
+        return collect($rows)
+            ->map(function ($row) use ($today, $upcoming) {
+                $dob = Carbon::parse($row->date_of_birth);
+                $payload = [
                     'id' => $row->id,
                     'name' => trim(($row->first_name ?? '').' '.($row->last_name ?? '')),
                     'employee_id' => $row->employee_id,
                     'designation' => $row->designation,
                     'age' => $dob->age,
                 ];
+
+                return $upcoming ? array_merge($payload, $this->upcomingBirthdayMeta($dob, $today)) : $payload;
             })
             ->values()
             ->all();
+    }
+
+    private function upcomingBirthdayMeta(Carbon $dob, Carbon $today): array
+    {
+        $next = $this->nextBirthdayDate($dob, $today);
 
         return [
-            'date' => $today->toDateString(),
-            'label' => $today->format('l, M j'),
-            'students' => $students,
-            'teachers' => $teachers,
+            'date' => $next->toDateString(),
+            'date_label' => $next->format('D, M j'),
+            'days_until' => (int) $today->copy()->startOfDay()->diffInDays($next),
+            'turning_age' => $dob->age + 1,
         ];
+    }
+
+    private function nextBirthdayDate(Carbon $dob, Carbon $today): Carbon
+    {
+        $todayStart = $today->copy()->startOfDay();
+        $candidate = $this->birthdayOnYear($todayStart->year, (int) $dob->month, (int) $dob->day);
+        if ($candidate->lt($todayStart)) {
+            $candidate = $this->birthdayOnYear($todayStart->year + 1, (int) $dob->month, (int) $dob->day);
+        }
+
+        return $candidate;
+    }
+
+    private function birthdayOnYear(int $year, int $month, int $day): Carbon
+    {
+        $safeDay = min($day, Carbon::create($year, $month, 1)->daysInMonth);
+
+        return Carbon::create($year, $month, $safeDay)->startOfDay();
     }
     
     /**

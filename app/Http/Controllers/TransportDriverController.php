@@ -78,7 +78,15 @@ class TransportDriverController extends Controller
                 $parts = explode(' ', $rawName, 2);
                 $firstName = $parts[0] ?? 'Driver';
                 $lastName = $parts[1] ?? 'Staff';
-                $password = $request->filled('password') ? $request->password : 'Driver@123';
+                $password = (string) $request->input('password', '');
+                if ($password === '') {
+                    DB::rollBack();
+
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'A login needs a password of at least 8 characters with upper, lower, number, and symbol.',
+                    ], 422);
+                }
 
                 $user = User::createExplicit([
                     'first_name' => $firstName,
@@ -191,7 +199,15 @@ class TransportDriverController extends Controller
                 $parts = explode(' ', $rawName, 2);
                 $firstName = $parts[0] ?? 'Driver';
                 $lastName = $parts[1] ?? 'Staff';
-                $password = $request->filled('password') ? $request->password : 'Driver@123';
+                $password = (string) $request->input('password', '');
+                if ($password === '') {
+                    DB::rollBack();
+
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'A login needs a password of at least 8 characters with upper, lower, number, and symbol.',
+                    ], 422);
+                }
                 $schoolId = $driver->school_id ?? $this->getCurrentSchoolId($request);
 
                 $user = User::createExplicit([

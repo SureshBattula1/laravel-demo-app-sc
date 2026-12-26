@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Student;
 use App\Models\User;
 use App\Services\SchoolAccountAccessService;
+use App\Services\SignInGuard;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -159,15 +160,14 @@ class AuthController extends Controller
     public function login(Request $request)
     {
         try {
+            $guard = app(SignInGuard::class);
             $loginInput = $request->input('email') ?? $request->input('login');
-            $key = 'login:'.Str::lower((string) $loginInput).'|'.$request->ip();
-            if (RateLimiter::tooManyAttempts($key, 5)) {
-                $seconds = RateLimiter::availableIn($key);
+            $login = strip_tags((string) $loginInput);
+            $key = 'login:'.Str::lower($login).'|'.$request->ip();
+            $subject = Str::lower($login).'|'.$request->ip();
 
-                return response()->json([
-                    'success' => false,
-                    'message' => "Too many login attempts. Please try again in {$seconds} seconds.",
-                ], 429)->header('Retry-After', (string) $seconds);
+            if ($locked = $guard->lockedResponse($key, 5, $request, $subject)) {
+                return $locked;
             }
 
             $validator = Validator::make([
@@ -185,29 +185,30 @@ class AuthController extends Controller
                 ], 422);
             }
 
-            // Sanitize input
-            $login = strip_tags($loginInput);
+            if ($captcha = $guard->captchaResponse($request, $subject, $request->input('captcha_id'), $request->input('captcha_code'))) {
+                return $captcha;
+            }
 
-            // Determine if login is email or phone
             $loginField = filter_var($login, FILTER_VALIDATE_EMAIL) ? 'email' : 'phone';
 
-            // OPTIMIZED: Select only needed columns first
             $user = User::where($loginField, $login)
                 ->select('id', $loginField, 'password', 'role', 'branch_id', 'is_active', 'first_name', 'last_name', 'avatar', 'user_type_id', 'user_type', 'company_id')
                 ->first();
 
             if (! $user || ! Hash::check($request->password, $user->password)) {
-                RateLimiter::hit($key, 300); // 5 minutes
+                $guard->recordFailure($key, 300, 5, $subject);
 
                 Log::warning('Failed login attempt', [
                     'login' => $login,
                     'ip' => $request->ip(),
                 ]);
 
-                return response()->json([
+                $payload = $guard->withCaptcha([
                     'success' => false,
                     'message' => 'Invalid credentials',
-                ], 401);
+                ], $request, $subject);
+
+                return response()->json($payload, 401);
             }
 
             $accountAccess = app(SchoolAccountAccessService::class);
@@ -219,42 +220,9 @@ class AuthController extends Controller
                 $user->forceFill(['password' => $request->password])->save();
             }
 
-            DB::beginTransaction();
+            $guard->clearLock($key, $subject);
 
-            // OPTIMIZED: Update last_login without loading full model again
-            DB::table('users')->where('id', $user->id)->update(['last_login' => now()]);
-
-            // Create token
-            $token = $user->createToken('auth_token', ['school-api'], now()->addHours(12))->plainTextToken;
-
-            DB::commit();
-
-            RateLimiter::clear($key);
-
-            Log::info('User logged in successfully', ['user_id' => $user->id]);
-
-            // OPTIMIZED: Load branch only when needed
-            $user->load('branch');
-
-            if ($user->role === 'Driver') {
-                $user->load(['transportDriver.vehicles.route', 'transportDriver.branch']);
-            }
-
-            // Inject effective permissions for the frontend
-            $user->permissions = $user->getPermissionSlugs($user->branch_id);
-
-            $this->attachStudentProfileAvatar($user);
-
-            $response = response()->json([
-                'success' => true,
-                'message' => 'Login successful',
-                'user' => $user,
-                'access_token' => $token,
-                'token_type' => 'Bearer',
-                'expires_in' => '12 hours',
-            ]);
-
-            return \App\Support\SessionCookie::attach($response, $request, \App\Support\SessionCookie::SCHOOL, $token, 60 * 12);
+            return $this->issueSession($user, $request, 'school');
 
         } catch (\Exception $e) {
             DB::rollBack();
@@ -265,6 +233,48 @@ class AuthController extends Controller
                 'message' => 'Login failed. Please try again.',
             ], 500);
         }
+    }
+
+    private function issueSession(User $user, Request $request, string $portal)
+    {
+        DB::beginTransaction();
+
+        DB::table('users')->where('id', $user->id)->update(['last_login' => now()]);
+
+        if ($portal === 'company') {
+            $token = $user->createToken('company_portal_token', ['company-portal'], now()->addHours(12))->plainTextToken;
+            $cookie = \App\Support\SessionCookie::COMPANY;
+            $user->load('company');
+        } else {
+            $token = $user->createToken('auth_token', ['school-api'], now()->addHours(12))->plainTextToken;
+            $cookie = \App\Support\SessionCookie::SCHOOL;
+            $user->load('branch');
+            if ($user->role === 'Driver') {
+                $user->load(['transportDriver.vehicles.route', 'transportDriver.branch']);
+            }
+            $user->permissions = $user->getPermissionSlugs($user->branch_id);
+            $this->attachStudentProfileAvatar($user);
+        }
+
+        DB::commit();
+
+        Log::info('User logged in successfully', ['user_id' => $user->id]);
+
+        $payload = [
+            'success' => true,
+            'message' => 'Login successful',
+            'user' => $user,
+            'access_token' => $token,
+            'token_type' => 'Bearer',
+            'expires_in' => '12 hours',
+        ];
+        if ($portal === 'company') {
+            $payload['company'] = $user->company;
+        }
+
+        $response = response()->json($payload);
+
+        return \App\Support\SessionCookie::attach($response, $request, $cookie, $token, 60 * 12);
     }
 
     /**

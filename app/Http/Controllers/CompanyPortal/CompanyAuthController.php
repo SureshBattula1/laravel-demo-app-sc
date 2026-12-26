@@ -5,6 +5,7 @@ namespace App\Http\Controllers\CompanyPortal;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Models\Company;
+use App\Services\SignInGuard;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
@@ -20,14 +21,11 @@ class CompanyAuthController extends Controller
     public function login(Request $request)
     {
         try {
-            // Enhanced rate limiting for company portal
-            $key = 'company-portal-login:' . $request->ip();
-            if (RateLimiter::tooManyAttempts($key, 3)) {
-                $seconds = RateLimiter::availableIn($key);
-                return response()->json([
-                    'success' => false,
-                    'message' => "Too many login attempts. Please try again in {$seconds} seconds."
-                ], 429);
+            $guard = app(SignInGuard::class);
+            $key = 'company-portal-login:'.$request->ip();
+            $subject = 'company|'.$request->ip();
+            if ($locked = $guard->lockedResponse($key, 3, $request, $subject)) {
+                return $locked;
             }
 
             $validator = Validator::make($request->all(), [
@@ -42,27 +40,29 @@ class CompanyAuthController extends Controller
                 ], 422);
             }
 
-            // Sanitize input
             $email = filter_var($request->email, FILTER_SANITIZE_EMAIL);
-            
-            // Find user with company admin type
+
+            if ($captcha = $guard->captchaResponse($request, $subject, $request->input('captcha_id'), $request->input('captcha_code'))) {
+                return $captcha;
+            }
+
             $user = User::where('email', $email)
                 ->where('user_type', 'CompanyAdmin')
                 ->select('id', 'email', 'password', 'role', 'user_type', 'company_id', 'is_active', 'first_name', 'last_name', 'avatar')
                 ->first();
 
             if (!$user || !Hash::check($request->password, $user->password)) {
-                RateLimiter::hit($key, 600); // 10 minutes
-                
+                $guard->recordFailure($key, 600, 3, $subject);
+
                 Log::warning('Company portal login failed', [
                     'email' => $email,
                     'ip' => $request->ip()
                 ]);
-                
-                return response()->json([
+
+                return response()->json($guard->withCaptcha([
                     'success' => false,
                     'message' => 'Invalid credentials'
-                ], 401);
+                ], $request, $subject), 401);
             }
 
             if (!$user->is_active) {
@@ -71,6 +71,8 @@ class CompanyAuthController extends Controller
                     'message' => 'Your account is inactive. Please contact administrator.'
                 ], 403);
             }
+
+            $guard->clearLock($key, $subject);
 
             DB::beginTransaction();
 
@@ -82,9 +84,6 @@ class CompanyAuthController extends Controller
 
             DB::commit();
 
-            RateLimiter::clear($key);
-
-            // Load company relationship
             $user->load('company');
 
             Log::info('Company admin logged in successfully', ['user_id' => $user->id, 'company_id' => $user->company_id]);
@@ -96,7 +95,7 @@ class CompanyAuthController extends Controller
                 'company' => $user->company,
                 'access_token' => $token,
                 'token_type' => 'Bearer',
-                'expires_in' => '12 hours'
+                'expires_in' => '12 hours',
             ]);
 
             return \App\Support\SessionCookie::attach($response, $request, \App\Support\SessionCookie::COMPANY, $token, 60 * 12);

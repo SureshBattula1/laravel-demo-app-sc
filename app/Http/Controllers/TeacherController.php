@@ -528,7 +528,7 @@ class TeacherController extends Controller
             'phone' => 'nullable|string|max:20',
             'alternate_phone' => 'nullable|string|max:20',
             'whatsapp_number' => 'nullable|string|max:20',
-            'password' => ($creating ? 'required' : 'nullable').'|string|min:8',
+            'password' => ($creating ? 'required' : 'nullable').'|string|min:8|regex:/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]+$/',
             'branch_id' => $required.'|integer|exists:branches,id',
             'department_id' => 'nullable|integer|exists:departments,id',
             'reporting_manager_id' => 'nullable|integer|exists:users,id',

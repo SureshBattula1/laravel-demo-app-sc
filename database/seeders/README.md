@@ -6,7 +6,7 @@
 
 | Phase | What it creates |
 |-------|-----------------|
-| **System** | Roles, modules & permissions, role permission matrix, super-admin users, academic years, company portal user |
+| **System** | Roles, modules & permissions, role permission matrix, academic years, company portal user |
 | **Demo** (when `SEED_DEMO_SCHOOL=true`, default) | Green Valley demo school via `DemoSchoolDatasetSeeder` |
 
 Set `SEED_DEMO_SCHOOL=false` in `.env` for roles/permissions only (no sample school).
@@ -39,6 +39,5 @@ php artisan db:seed --class=DemoSchoolHolidaysSeeder
 
 | Account | Password |
 |---------|----------|
-| `superadmin@school.com`, `admin@school.com` | `Admin@123` |
 | `company.admin@demo.com` | `Admin@123` |
 | `*@greenvalley.demo` (demo school users) | `Admin@123` |

@@ -6,17 +6,15 @@ use App\Models\AcademicYear;
 use App\Models\Module;
 use App\Models\Permission;
 use App\Models\Role;
-use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 
 class DatabaseSeeder extends Seeder
 {
     /**
      * Seed the application's database.
      *
-     * Phase 1 — System: roles, modules, permissions, super admins, academic years, company portal.
+     * Phase 1 — System: roles, modules, permissions, academic years, company portal.
      * Phase 2 — Demo (optional): Green Valley demo school when SEED_DEMO_SCHOOL=true (default).
      *
      * @see database/seeders/README.md
@@ -31,7 +29,6 @@ class DatabaseSeeder extends Seeder
             $this->createRoles();
             $this->createModulesAndPermissions();
             $this->assignRolePermissions();
-            $this->createSuperAdmins();
             $this->createAcademicYears();
             $this->call(CompanyPortalSeeder::class);
 
@@ -40,7 +37,6 @@ class DatabaseSeeder extends Seeder
             $this->command->info('');
             $this->command->info('✅ System seeding completed.');
             $this->command->info('   Roles: 6 | Modules: '.Module::count().' | Permissions: '.Permission::count());
-            $this->command->info('   Super admins: superadmin@school.com, admin@school.com (Admin@123)');
 
             $seedDemo = filter_var(env('SEED_DEMO_SCHOOL', true), FILTER_VALIDATE_BOOLEAN);
             if ($seedDemo) {
@@ -125,72 +121,6 @@ class DatabaseSeeder extends Seeder
                 $this->command->info("   ✓ Created role: {$roleData['name']}");
             } else {
                 $this->command->info("   ⊙ Role already exists: {$roleData['name']}");
-            }
-        }
-    }
-
-    /**
-     * Create 2 Super Admin users
-     */
-    private function createSuperAdmins(): void
-    {
-        $this->command->info('👤 Creating Super Admin users...');
-
-        $superAdminRole = Role::where('slug', 'super-admin')->first();
-
-        if (! $superAdminRole) {
-            $this->command->error('   ❌ Super Admin role not found!');
-
-            return;
-        }
-
-        $superAdmins = [
-            [
-                'first_name' => 'Super',
-                'last_name' => 'Admin',
-                'email' => 'superadmin@school.com',
-                'phone' => '1234567890',
-                'password' => Hash::make('Admin@123'),
-                'role' => 'SuperAdmin',
-                'user_type' => 'Admin',
-                'is_active' => true,
-            ],
-            [
-                'first_name' => 'System',
-                'last_name' => 'Administrator',
-                'email' => 'admin@school.com',
-                'phone' => '0987654321',
-                'password' => Hash::make('Admin@123'),
-                'role' => 'SuperAdmin',
-                'user_type' => 'Admin',
-                'is_active' => true,
-            ],
-        ];
-
-        foreach ($superAdmins as $adminData) {
-            // Create or get existing user
-            $user = User::firstOrCreate(
-                ['email' => $adminData['email']],
-                $adminData
-            );
-
-            // Check if user already has the Super Admin role
-            $hasRole = $user->roles()->where('roles.id', $superAdminRole->id)->exists();
-
-            if (! $hasRole) {
-                // Assign Super Admin role
-                $user->roles()->attach($superAdminRole->id, [
-                    'is_primary' => true,
-                    'branch_id' => null, // Super Admin has access to all branches
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-            }
-
-            if ($user->wasRecentlyCreated) {
-                $this->command->info("   ✓ Created Super Admin: {$adminData['email']}");
-            } else {
-                $this->command->info("   ⊙ Super Admin already exists: {$adminData['email']}");
             }
         }
     }

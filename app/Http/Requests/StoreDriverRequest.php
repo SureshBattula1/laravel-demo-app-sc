@@ -31,7 +31,13 @@ class StoreDriverRequest extends FormRequest
                 'nullable', 'email', 'max:255',
                 Rule::unique('users', 'email')->ignore($existingUserId),
             ],
-            'password' => 'nullable|string|min:6',
+            'password' => [
+                Rule::requiredIf(fn () => $this->boolean('create_account') && ! $existingUserId),
+                'nullable',
+                'string',
+                'min:8',
+                'regex:/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]+$/',
+            ],
             'create_account' => 'nullable|boolean',
             'license_number' => [
                 'nullable', 'string', 'max:60',

@@ -808,8 +808,8 @@ class StudentController extends Controller
             'first_name' => $required.'|string|max:255',
             'last_name' => $required.'|string|max:255',
             'email' => $required.'|email|max:255|'.$emailUnique,
-            'phone' => 'nullable|string|max:20',
-            'password' => ($creating ? 'required' : 'nullable').'|string|min:8',
+            'phone' => 'nullable|string|max:20|regex:/^[0-9+\-\s()]{8,20}$/',
+            'password' => ($creating ? 'required' : 'nullable').'|string|min:8|regex:/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]+$/',
             'branch_id' => $required.'|integer|exists:branches,id',
             'admission_number' => $required.'|string|max:50|'.$admissionUnique,
             'admission_date' => $required.'|date',
@@ -824,12 +824,12 @@ class StudentController extends Controller
             'state' => $required.'|string|max:255',
             'pincode' => $required.'|string|max:20',
             'father_name' => $required.'|string|max:255',
-            'father_phone' => $required.'|string|max:20',
+            'father_phone' => $required.'|string|max:20|regex:/^[0-9+\-\s()]{8,20}$/',
             'father_email' => 'nullable|email|max:255',
             'mother_name' => $required.'|string|max:255',
             'mother_email' => 'nullable|email|max:255',
             'emergency_contact_name' => $required.'|string|max:255',
-            'emergency_contact_phone' => $required.'|string|max:20',
+            'emergency_contact_phone' => $required.'|string|max:20|regex:/^[0-9+\-\s()]{8,20}$/',
             'aadhaar_number' => 'nullable|digits:12',
             'height_cm' => 'nullable|numeric|min:0|max:300',
             'weight_kg' => 'nullable|numeric|min:0|max:200',
@@ -2275,6 +2275,14 @@ class StudentController extends Controller
         }
 
         // Personal Information
+        if ($request->has('date_of_birth')) {
+            $data['date_of_birth'] = $request->date_of_birth
+                ? Carbon::parse($request->date_of_birth)->toDateString()
+                : null;
+        }
+        if ($request->has('gender')) {
+            $data['gender'] = $request->gender ?: null;
+        }
         if ($request->has('blood_group')) {
             $data['blood_group'] = $request->blood_group ?: null;
         }
