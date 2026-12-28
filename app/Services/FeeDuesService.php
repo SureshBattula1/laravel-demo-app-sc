@@ -52,6 +52,7 @@ class FeeDuesService
         }
 
         $dues = $query->with(['feeStructure', 'student'])->get();
+        $dues->each->append('student_user_id');
 
         // Group by fee_type
         $duesByType = [];
@@ -278,26 +279,56 @@ class FeeDuesService
      */
     public function generateDuesReport($filters = []): array
     {
-        $query = FeeDue::with(['student', 'feeStructure']);
+        $query = FeeDue::with(['student.user', 'student.branch', 'feeStructure']);
 
         // Apply filters
-        if (isset($filters['branch_id'])) {
+        if (isset($filters['branch_id']) && $filters['branch_id'] !== '' && $filters['branch_id'] !== null) {
             $query->whereHas('student', function ($q) use ($filters) {
                 $q->where('branch_id', $filters['branch_id']);
             });
+        } elseif (isset($filters['branch_ids']) && is_array($filters['branch_ids'])) {
+            $query->whereHas('student', function ($q) use ($filters) {
+                $q->whereIn('branch_id', $filters['branch_ids'] ?: [0]);
+            });
         }
 
-        if (isset($filters['grade'])) {
+        if (! empty($filters['student_id'])) {
+            $student = Student::where('user_id', $filters['student_id'])
+                ->orWhere('id', $filters['student_id'])
+                ->first();
+            if ($student) {
+                $query->where('student_id', $student->id);
+            } else {
+                $query->whereRaw('1 = 0');
+            }
+        }
+
+        if (! empty($filters['grade'])) {
             $query->where('current_grade', $filters['grade']);
         }
 
-        if (isset($filters['fee_type'])) {
+        if (! empty($filters['section'])) {
+            $query->whereHas('student', function ($q) use ($filters) {
+                $q->where('section', $filters['section']);
+            });
+        }
+
+        if (! empty($filters['fee_type'])) {
             $query->where('fee_type', $filters['fee_type']);
         }
 
-        if (isset($filters['status'])) {
+        if (! empty($filters['status'])) {
             $query->where('status', $filters['status']);
+        } elseif (empty($filters['student_id'])) {
+            $query->where('balance_amount', '>', 0)->where('status', '!=', 'Paid');
         }
+
+        \App\Support\InclusiveDateRange::apply(
+            $query,
+            'due_date',
+            $filters['from_date'] ?? null,
+            $filters['to_date'] ?? null
+        );
 
         if (! empty($filters['academic_year_id'])) {
             $ayId = (int) $filters['academic_year_id'];

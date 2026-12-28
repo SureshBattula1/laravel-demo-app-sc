@@ -72,7 +72,7 @@ class TransportStopController extends Controller
             $branchId = $request->filled('branch_id')
                 ? (int) $request->branch_id
                 : ($request->user()?->branch_id
-                    ?? (is_array($this->getAccessibleBranchIds($request)) ? ($this->getAccessibleBranchIds($request)[0] ?? null) : null)
+                    ?? (is_array($this->permissionScopedBranchIds($request)) ? ($this->permissionScopedBranchIds($request)[0] ?? null) : null)
                     ?? DB::table('branches')->where('school_id', $this->getCurrentSchoolId($request))->value('id')
                     ?? DB::table('branches')->value('id'));
 
@@ -173,7 +173,7 @@ class TransportStopController extends Controller
                 $q->where("$table.school_id", $schoolId)->orWhereNull("$table.school_id");
             });
         }
-        $branches = $this->getAccessibleBranchIds($request);
+        $branches = $this->permissionScopedBranchIds($request);
         if ($branches !== 'all') {
             ! empty($branches) ? $query->whereIn("$table.branch_id", $branches) : $query->whereRaw('1 = 0');
         }

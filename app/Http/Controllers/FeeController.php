@@ -41,7 +41,7 @@ class FeeController extends Controller
             }
 
             // 🔥 APPLY BRANCH FILTERING - Restrict to accessible branches
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
                     $query->whereIn('branch_id', $accessibleBranchIds);
@@ -401,7 +401,8 @@ class FeeController extends Controller
                     $join->on('s.grade', '=', 'g.value');
                     $join->on('s.branch_id', '=', 'g.branch_id'); // grades are branch-specific: one row per (grade, section)
                 })
-                ->whereBetween('fp.payment_date', [$fromDate, $toDate])
+                ->where('fp.payment_date', '>=', $fromDate)
+                ->where('fp.payment_date', '<=', $toDate)
                 ->whereIn('fp.payment_status', ['Completed', 'Partial']);
 
             // Exclude soft-deleted fee structures from dashboard calculations
@@ -418,7 +419,7 @@ class FeeController extends Controller
 
             // 🔥 APPLY BRANCH FILTERING - Restrict to accessible branches
             // Use branch_id from fee_structure (more reliable)
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
                     $baseQuery->whereIn('fs.branch_id', $accessibleBranchIds);
@@ -511,7 +512,7 @@ class FeeController extends Controller
             ]);
 
             // ✅ Get Class/Grade Wise Breakdown (with pending payments)
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
 
             // Get paid amounts by grade from payments (including discount and late fee)
             $paidByGrade = (clone $baseQuery)
@@ -766,7 +767,7 @@ class FeeController extends Controller
             }
 
             // 🔥 APPLY BRANCH FILTERING - Restrict to accessible branches
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
                     $query->whereIn('branch_id', $accessibleBranchIds);
@@ -1029,15 +1030,14 @@ class FeeController extends Controller
             // Update corresponding FeeDue record if one exists for this student and structure
             if ($studentRecord) {
                 $matchedDue = FeeDue::where('student_id', $studentRecord->id)
-                    ->where(function ($q) use ($request) {
-                        $q->where('fee_structure_id', $request->fee_structure_id)
-                            ->orWhere('id', $request->fee_structure_id);
-                    })
+                    ->where('fee_structure_id', $request->fee_structure_id)
+                    ->lockForUpdate()
                     ->first();
 
                 if ($matchedDue) {
                     $newPaid = (float) $matchedDue->paid_amount + (float) $request->amount_paid;
-                    $newBalance = max(0, (float) $matchedDue->original_amount - $newPaid);
+                    $discountTotal = (float) $previousPayments->sum('discount_amount') + (float) ($request->discount_amount ?? 0);
+                    $newBalance = max(0, (float) $matchedDue->original_amount - $newPaid - $discountTotal);
                     $matchedDue->update([
                         'paid_amount' => $newPaid,
                         'balance_amount' => $newBalance,
@@ -1069,12 +1069,9 @@ class FeeController extends Controller
         try {
             // Get student details to filter fee structures by branch and grade
             // studentId here is actually the user_id
-            $student = \App\Models\Student::where('user_id', $studentId)->first();
-            if (! $student) {
-                $student = \App\Models\Student::find($studentId);
-                if ($student) {
-                    $studentId = (string) $student->user_id;
-                }
+            $student = $this->findStudentForFeeRead($studentId);
+            if ($student) {
+                $studentId = (string) $student->user_id;
             }
 
             if ($student && $this->deniesStudentFeeRead(request(), $student)) {
@@ -1679,9 +1676,15 @@ class FeeController extends Controller
                 ];
 
             case 'custom':
+                $from = $request->get('from_date', \Carbon\Carbon::today()->toDateString());
+                $to = $request->get('to_date', \Carbon\Carbon::today()->toDateString());
+                if ($from > $to) {
+                    [$from, $to] = [$to, $from];
+                }
+
                 return [
-                    'from' => $request->get('from_date', \Carbon\Carbon::today()->toDateString()),
-                    'to' => $request->get('to_date', \Carbon\Carbon::today()->toDateString()),
+                    'from' => $from,
+                    'to' => $to,
                 ];
 
             default:

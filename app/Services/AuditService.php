@@ -80,13 +80,13 @@ class AuditService
             $query->where('action', $filters['action']);
         }
 
-        if (isset($filters['from_date'])) {
-            $query->where('created_at', '>=', $filters['from_date']);
-        }
-
-        if (isset($filters['to_date'])) {
-            $query->where('created_at', '<=', $filters['to_date']);
-        }
+        \App\Support\InclusiveDateRange::apply(
+            $query,
+            'created_at',
+            $filters['from_date'] ?? null,
+            $filters['to_date'] ?? null,
+            true
+        );
 
         return $query->orderBy('created_at', 'desc')->get();
     }
@@ -99,13 +99,13 @@ class AuditService
         $query = FeeAuditLog::where('action', $action)
             ->with(['student', 'creator', 'feePayment', 'feeDue']);
 
-        if (isset($filters['from_date'])) {
-            $query->where('created_at', '>=', $filters['from_date']);
-        }
-
-        if (isset($filters['to_date'])) {
-            $query->where('created_at', '<=', $filters['to_date']);
-        }
+        \App\Support\InclusiveDateRange::apply(
+            $query,
+            'created_at',
+            $filters['from_date'] ?? null,
+            $filters['to_date'] ?? null,
+            true
+        );
 
         return $query->orderBy('created_at', 'desc')->get();
     }

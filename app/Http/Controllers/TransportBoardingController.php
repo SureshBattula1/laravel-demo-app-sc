@@ -14,7 +14,12 @@ class TransportBoardingController extends Controller
     {
         try {
             $trip = TransportTrip::withoutTenantScope()->with(['route', 'vehicle', 'driver'])->findOrFail($tripId);
-            if (! $this->canAccessBranch($request, (int) $trip->branch_id)) {
+            $viewer = $request->user();
+            if ($viewer && strcasecmp((string) $viewer->role, 'Driver') === 0) {
+                if (! $this->driverOwnsTrip($viewer, $trip)) {
+                    return $this->forbiddenResponse();
+                }
+            } elseif (! $this->canAccessBranch($request, (int) $trip->branch_id)) {
                 return $this->forbiddenResponse();
             }
 
@@ -173,7 +178,7 @@ class TransportBoardingController extends Controller
     {
         try {
             $trip = TransportTrip::withoutTenantScope()->findOrFail($tripId);
-            if (! $this->canAccessBranch($request, (int) $trip->branch_id)) {
+            if (! $this->canOperateTrip($request, $trip)) {
                 return $this->forbiddenResponse();
             }
 
@@ -212,7 +217,7 @@ class TransportBoardingController extends Controller
     {
         try {
             $trip = TransportTrip::withoutTenantScope()->findOrFail($tripId);
-            if (! $this->canAccessBranch($request, (int) $trip->branch_id)) {
+            if (! $this->canOperateTrip($request, $trip)) {
                 return $this->forbiddenResponse();
             }
 
@@ -242,7 +247,7 @@ class TransportBoardingController extends Controller
     {
         try {
             $trip = TransportTrip::withoutTenantScope()->findOrFail($tripId);
-            if (! $this->canAccessBranch($request, (int) $trip->branch_id)) {
+            if (! $this->canOperateTrip($request, $trip)) {
                 return $this->forbiddenResponse();
             }
 
@@ -279,7 +284,7 @@ class TransportBoardingController extends Controller
     {
         try {
             $trip = TransportTrip::withoutTenantScope()->findOrFail($tripId);
-            if (! $this->canAccessBranch($request, (int) $trip->branch_id)) {
+            if (! $this->canOperateTrip($request, $trip)) {
                 return $this->forbiddenResponse();
             }
 

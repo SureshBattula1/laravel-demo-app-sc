@@ -71,7 +71,7 @@ class TeacherController extends Controller
             }
 
             // 🔥 APPLY BRANCH FILTERING - Restrict to accessible branches
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             $user = $request->user();
 
             // 🔒 A Teacher may only ever see their OWN record (own-record isolation)
@@ -219,7 +219,7 @@ class TeacherController extends Controller
                 ], 400);
             }
 
-            $teacher = Teacher::with(['user', 'branch', 'department'])->findOrFail($id);
+            $teacher = Teacher::withTrashed()->with(['user', 'branch', 'department'])->findOrFail($id);
 
             // 🔒 A Teacher may only ever view their OWN record (own-record isolation)
             $authUser = auth()->user();
@@ -373,7 +373,7 @@ class TeacherController extends Controller
     public function update(Request $request, $id)
     {
         try {
-            $teacher = Teacher::with(['user', 'branch', 'department'])->findOrFail($id);
+            $teacher = Teacher::withTrashed()->with(['user', 'branch', 'department'])->findOrFail($id);
 
             $authUser = $request->user();
             $isOwnTeacher = $authUser && (int) $teacher->user_id === (int) $authUser->id;
@@ -473,7 +473,7 @@ class TeacherController extends Controller
             DB::commit();
 
             // Return fresh instance with relations
-            $freshTeacher = Teacher::with(['user', 'branch', 'department'])->find($teacher->id);
+            $freshTeacher = Teacher::withTrashed()->with(['user', 'branch', 'department'])->find($teacher->id);
 
             return response()->json([
                 'success' => true,
@@ -1356,7 +1356,7 @@ class TeacherController extends Controller
     public function uploadProfilePicture(Request $request, $id)
     {
         try {
-            $teacher = Teacher::find($id);
+            $teacher = Teacher::withTrashed()->find($id);
             if (! $teacher) {
                 return response()->json([
                     'success' => false,
@@ -1448,7 +1448,7 @@ class TeacherController extends Controller
             $query = $this->buildTeacherQuery($request);
 
             // Get all matching records (no pagination for export)
-            $teachers = $query->get();
+            $teachers = \App\Support\ExportSelection::constrain($query->get(), $request);
 
             // Transform data for export
             $exportData = collect($teachers)->map(function ($teacher) {
@@ -1522,7 +1522,7 @@ class TeacherController extends Controller
         }
 
         // Apply branch filtering - Restrict to accessible branches
-        $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+        $accessibleBranchIds = $this->permissionScopedBranchIds($request);
 
         if ($user && $user->role === 'SuperAdmin' && ! empty($user->company_id) && ! $request->filled('branch_id')) {
             $query->whereIn('branch_id', function ($q) use ($user) {

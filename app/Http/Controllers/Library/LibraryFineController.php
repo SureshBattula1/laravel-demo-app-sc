@@ -28,7 +28,7 @@ class LibraryFineController extends Controller
         if ($request->filled('branch_id')) {
             $query->where('branch_id', (int) $request->branch_id);
         } else {
-            $branches = $this->getAccessibleBranchIds($request);
+            $branches = $this->permissionScopedBranchIds($request);
             if ($branches !== 'all' && ! empty($branches)) {
                 $query->whereIn('branch_id', $branches);
             }

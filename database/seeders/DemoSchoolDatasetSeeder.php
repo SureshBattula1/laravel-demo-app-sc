@@ -23,6 +23,7 @@ class DemoSchoolDatasetSeeder extends Seeder
             DemoTimetableSeeder::class,
             LibraryDemoDataSeeder::class,
             TransportDemoDataSeeder::class,
+            DemoDriverSeeder::class,
         ]);
 
         $this->command?->info('');

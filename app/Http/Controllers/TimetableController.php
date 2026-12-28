@@ -88,8 +88,13 @@ class TimetableController extends Controller
                 $query->whereDate('effective_date', $request->effective_date);
             }
 
-            if ($request->filled('from_date') && $request->filled('to_date')) {
-                $query->whereBetween('effective_date', [$request->from_date, $request->to_date]);
+            if ($request->filled('from_date') || $request->filled('to_date')) {
+                \App\Support\InclusiveDateRange::apply(
+                    $query,
+                    'effective_date',
+                    $request->input('from_date'),
+                    $request->input('to_date')
+                );
             }
 
             if ($request->filled('is_active') && $request->is_active !== '') {
@@ -970,11 +975,13 @@ class TimetableController extends Controller
                 ->orderBy('effective_date')
                 ->orderBy('period_number');
 
-            if ($request->filled('start_date') && $request->filled('end_date')) {
-                $rangeQuery->whereBetween('effective_date', [
-                    Carbon::parse((string) $request->start_date)->format('Y-m-d'),
-                    Carbon::parse((string) $request->end_date)->format('Y-m-d'),
-                ]);
+            if ($request->filled('start_date') || $request->filled('end_date')) {
+                \App\Support\InclusiveDateRange::apply(
+                    $rangeQuery,
+                    'effective_date',
+                    $request->input('start_date'),
+                    $request->input('end_date')
+                );
             }
 
             $dailyOverridesByDate = $rangeQuery->get()

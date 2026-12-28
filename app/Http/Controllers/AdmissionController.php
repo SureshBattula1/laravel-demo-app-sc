@@ -49,7 +49,7 @@ class AdmissionController extends Controller
 
             // Branch filtering
             $user = $request->user();
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
 
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
@@ -96,6 +96,14 @@ class AdmissionController extends Controller
 
             if ($request->filled('referred_by')) {
                 $query->where('admission_applications.referred_by', 'like', '%'.$request->referred_by.'%');
+            }
+
+            if ($request->filled('from_date')) {
+                $query->whereDate('admission_applications.application_date', '>=', $request->from_date);
+            }
+
+            if ($request->filled('to_date')) {
+                $query->whereDate('admission_applications.application_date', '<=', $request->to_date);
             }
 
             if ($request->has('search')) {
@@ -163,7 +171,7 @@ class AdmissionController extends Controller
             $fromDate = $request->get('from_date');
             $toDate = $request->get('to_date');
             $academicYear = $request->get('academic_year');
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
 
             $query = DB::table('admission_applications')
                 ->whereNull('deleted_at');
@@ -687,7 +695,10 @@ class AdmissionController extends Controller
                 ], 400);
             }
             if (empty($section)) {
-                $section = 'A'; // Default section when not set
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Application must have a section before converting to student. Please set "Applying for Section" on the application.',
+                ], 400);
             }
 
             DB::beginTransaction();
@@ -838,6 +849,12 @@ class AdmissionController extends Controller
                 'updated_by' => $request->user()->id,
             ]);
 
+            $createdStudent = Student::find($studentId);
+            if ($createdStudent) {
+                app(\App\Services\StudentFeeAutoAssignService::class)->syncAllFees($createdStudent);
+                app(\App\Services\StudentFeeAutoAssignService::class)->assignGradeFeeDues($createdStudent);
+            }
+
             DB::commit();
 
             Log::info('Admission application converted to student', [
@@ -857,6 +874,8 @@ class AdmissionController extends Controller
                     'grade' => $grade,
                     'section' => $section,
                     'email' => $user->email,
+                    'login_email' => $user->email,
+                    'temporary_password' => $defaultPassword,
                 ],
             ], 201);
 
@@ -926,7 +945,7 @@ class AdmissionController extends Controller
             $query = AdmissionApplication::query();
 
             // Tenant guard: restrict export to the user's accessible branches (was leaking all).
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
                     $query->whereIn('branch_id', $accessibleBranchIds);
@@ -948,7 +967,7 @@ class AdmissionController extends Controller
                 $query->where('academic_year', $request->academic_year);
             }
 
-            $applications = $query->with(['branch', 'student'])->get();
+            $applications = \App\Support\ExportSelection::constrain($query->with(['branch', 'student'])->get(), $request);
 
             return response()->json([
                 'success' => true,

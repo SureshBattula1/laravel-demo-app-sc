@@ -202,6 +202,37 @@ class AcademicYearController extends Controller
             $query = AcademicYear::query()->whereKey($id);
             $this->applyAcademicYearTenantFilter($query, $request);
             $academicYear = $query->firstOrFail();
+            $inUse = false;
+            foreach ([
+                'student_enrollments', 'fee_dues', 'exams', 'students', 'timetables',
+                'assignments', 'id_cards', 'sms_bulk_queue', 'book_issues',
+                'account_categories', 'fee_types',
+            ] as $table) {
+                if (\Illuminate\Support\Facades\Schema::hasTable($table)
+                    && \Illuminate\Support\Facades\Schema::hasColumn($table, 'academic_year_id')
+                    && \Illuminate\Support\Facades\DB::table($table)->where('academic_year_id', $academicYear->id)->exists()) {
+                    $inUse = true;
+                    break;
+                }
+            }
+            if (! $inUse && \Illuminate\Support\Facades\Schema::hasTable('promotion_batches')) {
+                $inUse = \Illuminate\Support\Facades\DB::table('promotion_batches')
+                    ->where(function ($q) use ($academicYear) {
+                        if (\Illuminate\Support\Facades\Schema::hasColumn('promotion_batches', 'from_academic_year_id')) {
+                            $q->orWhere('from_academic_year_id', $academicYear->id);
+                        }
+                        if (\Illuminate\Support\Facades\Schema::hasColumn('promotion_batches', 'to_academic_year_id')) {
+                            $q->orWhere('to_academic_year_id', $academicYear->id);
+                        }
+                    })
+                    ->exists();
+            }
+            if ($inUse) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Cannot delete an academic year that already has enrollments, fees, or exams',
+                ], 422);
+            }
             $companyId = $academicYear->company_id;
             $academicYear->delete();
             \App\Services\AcademicYearContext::clearCurrentCache($companyId);

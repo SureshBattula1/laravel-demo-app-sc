@@ -29,7 +29,7 @@ class ClassController extends Controller
             }
 
             // 🔥 APPLY BRANCH FILTERING - Restrict to accessible branches
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
                     $query->whereIn('branch_id', $accessibleBranchIds);

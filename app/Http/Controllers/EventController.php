@@ -22,23 +22,23 @@ class EventController extends Controller
     public function index(Request $request)
     {
         try {
-            $query = Event::with(['branch', 'creator']);
+            $query = Event::with(['branch']);
             $this->applyBranchFilter($query, $request);
 
             if ($request->has('branch_id')) {
                 $query->where('branch_id', $request->branch_id);
             }
 
-            if ($request->has('event_type')) {
-                $query->where('event_type', $request->event_type);
+            if ($request->filled('event_type') || $request->filled('type')) {
+                $query->where('type', $this->normalizeEventType($request->input('event_type', $request->input('type'))));
             }
 
             if ($request->has('from_date')) {
-                $query->whereDate('event_date', '>=', $request->from_date);
+                $query->whereDate('start_date', '>=', $request->from_date);
             }
 
             if ($request->has('to_date')) {
-                $query->whereDate('event_date', '<=', $request->to_date);
+                $query->whereDate('start_date', '<=', $request->to_date);
             }
 
             if ($request->has('is_active')) {
@@ -50,8 +50,8 @@ class EventController extends Controller
                 $search = strip_tags($request->search);
                 $query->where(function ($q) use ($search) {
                     $q->where('title', 'like', "{$search}%")
-                        ->orWhere('event_type', 'like', "{$search}%")
-                        ->orWhere('venue', 'like', "{$search}%");
+                        ->orWhere('type', 'like', "{$search}%")
+                        ->orWhere('location', 'like', "{$search}%");
                 });
             }
 
@@ -59,16 +59,16 @@ class EventController extends Controller
             $sortableColumns = [
                 'id',
                 'title',
-                'event_type',
-                'event_date',
+                'type',
+                'start_date',
                 'start_time',
-                'venue',
+                'location',
                 'is_active',
                 'created_at',
             ];
 
-            // Apply pagination and sorting (default: 25 per page, sorted by event_date asc)
-            $events = $this->paginateAndSort($query, $request, $sortableColumns, 'event_date', 'asc');
+            // Apply pagination and sorting (default: 25 per page, sorted by start_date asc)
+            $events = $this->paginateAndSort($query, $request, $sortableColumns, 'start_date', 'asc');
 
             return response()->json([
                 'success' => true,
@@ -107,11 +107,15 @@ class EventController extends Controller
                 'branch_id' => 'required|exists:branches,id',
                 'title' => 'required|string|max:255',
                 'description' => 'nullable|string|max:1000',
-                'event_type' => 'required|string|in:Academic,Sports,Cultural,Meeting,Holiday,Other',
-                'event_date' => 'required|date',
+                'event_type' => 'nullable|string|in:Academic,Sports,Cultural,Meeting,Holiday,Other,Event',
+                'type' => 'nullable|string|in:Academic,Sports,Cultural,Meeting,Holiday,Other,Event',
+                'event_date' => 'nullable|date',
+                'start_date' => 'nullable|date',
+                'end_date' => 'nullable|date',
                 'start_time' => 'nullable|date_format:H:i',
                 'end_time' => 'nullable|date_format:H:i|after:start_time',
                 'venue' => 'nullable|string|max:255',
+                'location' => 'nullable|string|max:255',
                 'organizer' => 'nullable|string|max:255',
                 'is_active' => 'boolean',
             ]);
@@ -120,6 +124,18 @@ class EventController extends Controller
                 return response()->json([
                     'success' => false,
                     'errors' => $validator->errors(),
+                ], 422);
+            }
+
+            $startDate = $request->input('event_date', $request->input('start_date'));
+            $eventType = $request->input('event_type', $request->input('type'));
+            if (! $startDate || ! $eventType) {
+                return response()->json([
+                    'success' => false,
+                    'errors' => [
+                        'event_date' => $startDate ? [] : ['Event date is required'],
+                        'event_type' => $eventType ? [] : ['Event type is required'],
+                    ],
                 ], 422);
             }
 
@@ -133,14 +149,13 @@ class EventController extends Controller
                 'school_id' => $branch ? $branch->school_id : null,
                 'title' => strip_tags($request->title),
                 'description' => strip_tags($request->description ?? ''),
-                'event_type' => $request->event_type,
-                'event_date' => $request->event_date,
+                'type' => $this->normalizeEventType($eventType),
+                'start_date' => $startDate,
+                'end_date' => $request->input('end_date', $startDate),
                 'start_time' => $request->start_time,
                 'end_time' => $request->end_time,
-                'venue' => strip_tags($request->venue ?? ''),
-                'organizer' => strip_tags($request->organizer ?? ''),
+                'location' => strip_tags($request->input('venue', $request->input('location', ''))),
                 'is_active' => $request->is_active ?? true,
-                'created_by' => $request->user()->id,
             ]);
 
             DB::commit();
@@ -150,7 +165,7 @@ class EventController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => 'Event created successfully',
-                'data' => $event->load(['branch', 'creator']),
+                'data' => $event->load(['branch']),
             ], 201);
 
         } catch (\Exception $e) {
@@ -171,7 +186,10 @@ class EventController extends Controller
     public function show(string $id)
     {
         try {
-            $event = Event::with(['branch', 'creator'])->findOrFail($id);
+            $event = Event::with(['branch'])->findOrFail($id);
+            if (! empty($event->branch_id) && ! $this->canAccessBranch(request(), (int) $event->branch_id)) {
+                return $this->forbiddenResponse('This permission is disabled for this branch');
+            }
 
             return response()->json([
                 'success' => true,
@@ -201,11 +219,15 @@ class EventController extends Controller
             $validator = Validator::make($request->all(), [
                 'title' => 'string|max:255',
                 'description' => 'nullable|string|max:1000',
-                'event_type' => 'string|in:Academic,Sports,Cultural,Meeting,Holiday,Other',
+                'event_type' => 'string|in:Academic,Sports,Cultural,Meeting,Holiday,Other,Event',
+                'type' => 'string|in:Academic,Sports,Cultural,Meeting,Holiday,Other,Event',
                 'event_date' => 'date',
+                'start_date' => 'date',
+                'end_date' => 'date',
                 'start_time' => 'nullable|date_format:H:i',
                 'end_time' => 'nullable|date_format:H:i',
                 'venue' => 'nullable|string|max:255',
+                'location' => 'nullable|string|max:255',
                 'organizer' => 'nullable|string|max:255',
                 'is_active' => 'boolean',
             ]);
@@ -224,11 +246,17 @@ class EventController extends Controller
             if ($request->has('description')) {
                 $updateData['description'] = strip_tags($request->description);
             }
-            if ($request->has('event_type')) {
-                $updateData['event_type'] = $request->event_type;
+            if ($request->has('event_type') || $request->has('type')) {
+                $updateData['type'] = $this->normalizeEventType($request->input('event_type', $request->input('type')));
             }
-            if ($request->has('event_date')) {
-                $updateData['event_date'] = $request->event_date;
+            if ($request->has('event_date') || $request->has('start_date')) {
+                $updateData['start_date'] = $request->input('event_date', $request->input('start_date'));
+                if (! $request->has('end_date')) {
+                    $updateData['end_date'] = $updateData['start_date'];
+                }
+            }
+            if ($request->has('end_date')) {
+                $updateData['end_date'] = $request->end_date;
             }
             if ($request->has('start_time')) {
                 $updateData['start_time'] = $request->start_time;
@@ -236,17 +264,12 @@ class EventController extends Controller
             if ($request->has('end_time')) {
                 $updateData['end_time'] = $request->end_time;
             }
-            if ($request->has('venue')) {
-                $updateData['venue'] = strip_tags($request->venue);
-            }
-            if ($request->has('organizer')) {
-                $updateData['organizer'] = strip_tags($request->organizer);
+            if ($request->has('venue') || $request->has('location')) {
+                $updateData['location'] = strip_tags($request->input('venue', $request->input('location')));
             }
             if ($request->has('is_active')) {
                 $updateData['is_active'] = $request->is_active;
             }
-
-            $updateData['updated_by'] = $request->user()->id;
 
             $event->update($updateData);
 
@@ -257,7 +280,7 @@ class EventController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => 'Event updated successfully',
-                'data' => $event->load(['branch', 'creator']),
+                'data' => $event->load(['branch']),
             ]);
 
         } catch (\Exception $e) {
@@ -308,13 +331,14 @@ class EventController extends Controller
     /**
      * Get upcoming events
      */
-    public function getUpcoming()
+    public function getUpcoming(Request $request)
     {
         try {
-            $events = Event::with(['branch', 'creator'])
-                ->where('event_date', '>=', Carbon::today())
-                ->where('is_active', true)
-                ->orderBy('event_date', 'asc')
+            $query = Event::with(['branch'])
+                ->where('start_date', '>=', Carbon::today())
+                ->where('is_active', true);
+            $this->applyBranchFilter($query, $request);
+            $events = $query->orderBy('start_date', 'asc')
                 ->limit(10)
                 ->get();
 
@@ -341,20 +365,21 @@ class EventController extends Controller
     {
         try {
             $query = Event::select([
-                'id', 'branch_id', 'title', 'description', 'event_type',
-                'event_date', 'start_time', 'end_time', 'venue', 'organizer',
-                'is_active', 'created_by', 'created_at', 'updated_at',
+                'id', 'branch_id', 'title', 'description', 'type',
+                'start_date', 'end_date', 'start_time', 'end_time', 'location',
+                'is_active', 'created_at', 'updated_at',
             ])
-                ->with(['branch:id,name,code', 'creator:id,first_name,last_name'])
-                ->where('event_type', $type)
+                ->with(['branch:id,name,code'])
+                ->where('type', $this->normalizeEventType($type))
                 ->where('is_active', true);
+            $this->applyBranchFilter($query, $request);
 
             // OPTIMIZED Search filter - prefix search for better index usage
             if ($request->has('search') && ! empty($request->search)) {
                 $search = strip_tags($request->search);
                 $query->where(function ($q) use ($search) {
                     $q->where('title', 'like', "{$search}%")
-                        ->orWhere('venue', 'like', "{$search}%");
+                        ->orWhere('location', 'like', "{$search}%");
                 });
             }
 
@@ -362,14 +387,14 @@ class EventController extends Controller
             $sortableColumns = [
                 'id',
                 'title',
-                'event_date',
+                'start_date',
                 'start_time',
-                'venue',
+                'location',
                 'created_at',
             ];
 
-            // Apply pagination and sorting (default: 25 per page, sorted by event_date desc)
-            $events = $this->paginateAndSort($query, $request, $sortableColumns, 'event_date', 'desc');
+            // Apply pagination and sorting (default: 25 per page, sorted by start_date desc)
+            $events = $this->paginateAndSort($query, $request, $sortableColumns, 'start_date', 'desc');
 
             return response()->json([
                 'success' => true,
@@ -423,5 +448,17 @@ class EventController extends Controller
 
             ], 500);
         }
+    }
+
+    private function normalizeEventType(?string $type): string
+    {
+        $value = $type ?: 'Other';
+        if (in_array($value, ['Holiday', 'Event'], true)) {
+            return 'Other';
+        }
+
+        return in_array($value, ['Academic', 'Sports', 'Cultural', 'Meeting', 'Other'], true)
+            ? $value
+            : 'Other';
     }
 }

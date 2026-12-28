@@ -60,7 +60,7 @@ class LibraryController extends Controller
                 });
             }
 
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
                     $query->whereIn('books.branch_id', $accessibleBranchIds);
@@ -640,7 +640,7 @@ class LibraryController extends Controller
                 });
             }
 
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
                     $query->whereIn('book_issues.branch_id', $accessibleBranchIds);
@@ -686,6 +686,26 @@ class LibraryController extends Controller
     public function getStudentIssues(Request $request, string $studentId)
     {
         try {
+            $user = $request->user();
+            if (! $user) {
+                return response()->json(['success' => false, 'message' => 'Unauthenticated'], 401);
+            }
+
+            if (! $user->hasPermission('library.view')) {
+                if (! $this->isStudentUser($user)) {
+                    return $this->studentRecordReadDeniedResponse();
+                }
+
+                $ownStudent = \App\Models\Student::where('user_id', $user->id)->first();
+                $ownsRecord = $ownStudent && (
+                    (string) $studentId === (string) $ownStudent->id
+                    || (string) $studentId === (string) $user->id
+                );
+                if (! $ownsRecord) {
+                    return $this->otherStudentHiddenResponse();
+                }
+            }
+
             $issues = BookIssue::with(['book'])
                 ->where(function ($q) use ($studentId) {
                     $q->where('student_id', $studentId)->orWhere('teacher_id', $studentId);

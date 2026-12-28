@@ -115,7 +115,7 @@ class TransportAssignmentController extends Controller
                     return $this->forbiddenResponse('You can only view your own transport details');
                 }
             } elseif ($user->role === 'Parent') {
-                $isChild = DB::table('users')->where('id', $userId)->where('parent_id', $user->id)->exists();
+                $isChild = DB::table('students')->where('user_id', $userId)->where('parent_id', $user->id)->exists();
                 if (! $isChild) {
                     return $this->forbiddenResponse('You can only view transport details of your children');
                 }
@@ -477,7 +477,7 @@ class TransportAssignmentController extends Controller
                 $q->where("$table.school_id", $schoolId)->orWhereNull("$table.school_id");
             });
         }
-        $branches = $this->getAccessibleBranchIds($request);
+        $branches = $this->permissionScopedBranchIds($request);
         if ($branches !== 'all') {
             ! empty($branches) ? $query->whereIn("$table.branch_id", $branches) : $query->whereRaw('1 = 0');
         }

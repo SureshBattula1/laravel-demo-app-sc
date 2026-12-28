@@ -9,6 +9,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\BranchClassSeedService;
 use App\Services\BranchFeatureSeedService;
+use App\Services\BranchFeatureService;
 use App\Services\BranchGradeService;
 use App\Services\CsvExportService;
 use App\Services\ExportService;
@@ -1138,9 +1139,16 @@ class BranchController extends Controller
             $user = $request->user();
 
             $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $features = app(BranchFeatureService::class);
+            $permissionFilter = $features->permissionsFromRequest($request);
+            $permissionMode = $request->input('permission_mode') === 'all' ? 'all' : 'any';
+            $includeBranchId = $request->input('include_branch_id');
 
             // ✅ OPTIMIZED: Select necessary columns for dropdowns
             $selectColumns = ['id', 'name', 'code', 'branch_type', 'city', 'state', 'parent_branch_id', 'is_active', 'status'];
+            if ($permissionFilter !== []) {
+                $selectColumns[] = 'settings';
+            }
 
             // Apply school filter
             $schoolId = $this->getCurrentSchoolId($request);
@@ -1165,6 +1173,18 @@ class BranchController extends Controller
                 }
 
                 $branches = $query->orderBy('name')->get();
+            }
+
+            if ($permissionFilter !== []) {
+                $branches = $branches->filter(function (Branch $branch) use ($features, $permissionFilter, $permissionMode, $includeBranchId) {
+                    if (is_numeric($includeBranchId) && (int) $branch->id === (int) $includeBranchId) {
+                        return true;
+                    }
+
+                    return $features->branchAllowsPermissions($branch, $permissionFilter, $permissionMode);
+                })->values();
+                $branches->each->makeHidden('settings');
+                $accessibleBranchIds = $branches->pluck('id')->map(fn ($id) => (int) $id)->all();
             }
 
             // ✅ OPTIMIZED: Calculate permissions once instead of multiple method calls
@@ -1249,7 +1269,7 @@ class BranchController extends Controller
             $query = $this->buildBranchQuery($request);
 
             // Get all matching records (no pagination for export)
-            $branches = $query->get();
+            $branches = \App\Support\ExportSelection::constrain($query->get(), $request);
 
             // Transform data for export
             $exportData = collect($branches)->map(function ($branch) {

@@ -9,6 +9,7 @@ use App\Models\Role;
 use App\Models\School;
 use App\Models\User;
 use App\Services\BranchClassSeedService;
+use App\Services\BranchFeatureService;
 use App\Services\BranchGradeService;
 use App\Services\CompanyAcademicYearService;
 use App\Services\SchoolAccountAccessService;
@@ -37,11 +38,10 @@ class SchoolController extends Controller
                 ], 401);
             }
 
-            // Show schools across all companies in the portal, with optional filter
             $query = School::with(['company', 'mainBranch'])
                 ->withCount(['branches', 'activeBranches']);
+            $this->scopeSchoolsToCompanyAdmin($query, $user);
 
-            // Optional filter by company if provided
             if ($request->has('company_id') && $request->company_id) {
                 $query->where('company_id', $request->company_id);
             }
@@ -114,14 +114,83 @@ class SchoolController extends Controller
     }
 
     /**
+     * Export schools, honoring selected table ids when present.
+     */
+    public function export(Request $request)
+    {
+        $user = $request->user();
+
+        if (! $user || $user->user_type !== 'CompanyAdmin') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 401);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'format' => 'required|in:excel,pdf,csv',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $query = School::with(['company', 'mainBranch']);
+        $this->scopeSchoolsToCompanyAdmin($query, $request->user());
+
+        if ($request->has('company_id') && $request->company_id) {
+            $query->where('company_id', $request->company_id);
+        }
+
+        if ($request->has('status')) {
+            $query->where('status', $request->status);
+        }
+
+        if ($request->has('search')) {
+            $search = $request->search;
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                    ->orWhere('code', 'like', "%{$search}%");
+            });
+        }
+
+        $schools = $query->orderBy('created_at', 'desc')->get()->map(function ($school) {
+            return [
+                'id' => $school->id,
+                'name' => $school->name,
+                'code' => $school->code,
+                'company_name' => $school->company->name ?? '',
+                'status' => $school->status,
+                'created_at' => $school->created_at,
+            ];
+        });
+
+        return \App\Support\GenericListExport::download(
+            $schools,
+            $request,
+            'schools',
+            [
+                'name' => 'School',
+                'code' => 'Code',
+                'company_name' => 'Company',
+                'status' => 'Status',
+                'created_at' => 'Created At',
+            ],
+            'Schools Report'
+        );
+    }
+
+    /**
      * Get school details
      */
     public function show(Request $request, $id)
     {
         try {
-            // Allow loading any school by ID (no company_id restriction)
-            $school = School::with(['company', 'mainBranch', 'branches'])
-                ->findOrFail($id);
+            $school = $this->findSchoolForPortalUser($request, $id);
+            $school->load(['company', 'mainBranch', 'branches']);
 
             $schoolData = $this->formatSchoolPayload($school);
 
@@ -257,6 +326,10 @@ class SchoolController extends Controller
             // Seed default classes for the current academic year
             app(BranchClassSeedService::class)->ensureDefaultsForBranch((int) $branch->id);
 
+            if (is_array($request->input('features'))) {
+                app(BranchFeatureService::class)->mergeFeatures($branch, $request->input('features'));
+            }
+
             // Create SuperAdmin for the school (always SuperAdmin from company portal)
             $adminData = $request->admin_user;
             $adminUser = User::createExplicit([
@@ -327,8 +400,7 @@ class SchoolController extends Controller
         try {
             $user = $request->user();
 
-            // Allow updating any school by ID (no company_id restriction)
-            $school = School::findOrFail($id);
+            $school = $this->findSchoolForPortalUser($request, $id);
 
             $mainBranchId = $school->main_branch_id;
             $superAdmin = $this->findMainBranchUser($mainBranchId, 'SuperAdmin');
@@ -411,6 +483,15 @@ class SchoolController extends Controller
                     ]);
 
                     $this->syncMainBranchAdmin($school, $mainBranch, $branchData['branch_admin_password'] ?? null);
+                }
+            }
+
+            if (is_array($request->input('features')) && $school->main_branch_id) {
+                $featureBranch = Branch::where('id', $school->main_branch_id)
+                    ->where('school_id', $school->id)
+                    ->first();
+                if ($featureBranch) {
+                    app(BranchFeatureService::class)->mergeFeatures($featureBranch, $request->input('features'));
                 }
             }
 
@@ -627,8 +708,7 @@ class SchoolController extends Controller
                 ], 401);
             }
 
-            // Allow loading users for any school by ID (consistent with show() and portal listing all schools)
-            $school = School::findOrFail($id);
+            $school = $this->findSchoolForPortalUser($request, $id);
 
             // Get all branch IDs for this school
             $branchIds = Branch::where('school_id', $school->id)->pluck('id');
@@ -774,6 +854,121 @@ class SchoolController extends Controller
                 'message' => 'Failed to fetch school users',
             ], 500);
         }
+    }
+
+    public function moduleCatalog(Request $request)
+    {
+        $user = $request->user();
+        if (! $user || $user->user_type !== 'CompanyAdmin') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 401);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => app(BranchFeatureService::class)->catalogWithFlags(null),
+        ]);
+    }
+
+    public function getBranchFeatures(Request $request, $schoolId, $branchId)
+    {
+        $user = $request->user();
+        if (! $user || $user->user_type !== 'CompanyAdmin') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 401);
+        }
+
+        $branch = $this->findSchoolBranch($schoolId, $branchId);
+        if (! $branch) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Branch not found for this school',
+            ], 404);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'branch' => $branch->only(['id', 'name', 'code', 'school_id']),
+                'modules' => app(BranchFeatureService::class)->catalogWithFlags($branch),
+                'features' => app(BranchFeatureService::class)->enabledMap($branch),
+            ],
+        ]);
+    }
+
+    public function updateBranchFeatures(Request $request, $schoolId, $branchId)
+    {
+        $user = $request->user();
+        if (! $user || $user->user_type !== 'CompanyAdmin') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 401);
+        }
+
+        $branch = $this->findSchoolBranch($schoolId, $branchId);
+        if (! $branch) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Branch not found for this school',
+            ], 404);
+        }
+
+        $payload = $request->input('features', $request->all());
+        if (! is_array($payload)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Features payload must be an object of module flags',
+            ], 422);
+        }
+
+        unset($payload['features']);
+        $branch = app(BranchFeatureService::class)->mergeFeatures($branch, $payload);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Branch feature access updated',
+            'data' => [
+                'branch' => $branch->only(['id', 'name', 'code', 'school_id']),
+                'modules' => app(BranchFeatureService::class)->catalogWithFlags($branch),
+                'features' => app(BranchFeatureService::class)->enabledMap($branch),
+            ],
+        ]);
+    }
+
+    private function findSchoolBranch($schoolId, $branchId): ?Branch
+    {
+        $query = Branch::query()
+            ->where('id', $branchId)
+            ->where('school_id', $schoolId);
+
+        $user = request()->user();
+        if ($user && $user->user_type === 'CompanyAdmin' && $user->company_id) {
+            $query->whereHas('school', function ($schoolQuery) use ($user) {
+                $schoolQuery->where('company_id', $user->company_id);
+            });
+        }
+
+        return $query->first();
+    }
+
+    private function scopeSchoolsToCompanyAdmin($query, $user): void
+    {
+        if ($user && $user->user_type === 'CompanyAdmin' && $user->company_id) {
+            $query->where('company_id', $user->company_id);
+        }
+    }
+
+    private function findSchoolForPortalUser(Request $request, $id): School
+    {
+        $query = School::query();
+        $this->scopeSchoolsToCompanyAdmin($query, $request->user());
+
+        return $query->findOrFail($id);
     }
 
     private function formatSchoolPayload(School $school): array

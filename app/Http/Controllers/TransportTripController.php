@@ -204,7 +204,12 @@ class TransportTripController extends Controller
                 ->with(['route.stops', 'vehicle', 'driver', 'branch', 'currentStop'])
                 ->findOrFail($id);
 
-            if (! $this->canAccessBranch($request, (int) $trip->branch_id)) {
+            $viewer = $request->user();
+            if ($viewer && strcasecmp((string) $viewer->role, 'Driver') === 0) {
+                if (! $this->driverOwnsTrip($viewer, $trip)) {
+                    return $this->forbiddenResponse();
+                }
+            } elseif (! $this->canAccessBranch($request, (int) $trip->branch_id)) {
                 return $this->forbiddenResponse();
             }
 
@@ -228,7 +233,7 @@ class TransportTripController extends Controller
     {
         try {
             $trip = TransportTrip::withoutTenantScope()->findOrFail($id);
-            if (! $this->canAccessBranch($request, (int) $trip->branch_id)) {
+            if (! $this->canOperateTrip($request, $trip)) {
                 return $this->forbiddenResponse();
             }
 
@@ -288,7 +293,7 @@ class TransportTripController extends Controller
     {
         try {
             $trip = TransportTrip::withoutTenantScope()->findOrFail($id);
-            if (! $this->canAccessBranch($request, (int) $trip->branch_id)) {
+            if (! $this->canOperateTrip($request, $trip)) {
                 return $this->forbiddenResponse();
             }
 
@@ -374,7 +379,7 @@ class TransportTripController extends Controller
                 $q->where("$table.school_id", $schoolId)->orWhereNull("$table.school_id");
             });
         }
-        $branches = $this->getAccessibleBranchIds($request);
+        $branches = $this->permissionScopedBranchIds($request);
         if ($branches !== 'all') {
             ! empty($branches) ? $query->whereIn("$table.branch_id", $branches) : $query->whereRaw('1 = 0');
         }

@@ -109,7 +109,7 @@ class FeeAuditLog extends Model
      */
     public function scopeDateRange($query, $fromDate, $toDate)
     {
-        return $query->whereBetween('created_at', [$fromDate, $toDate]);
+        return \App\Support\InclusiveDateRange::apply($query, 'created_at', $fromDate, $toDate, true);
     }
 }
 

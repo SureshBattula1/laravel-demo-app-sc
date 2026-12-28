@@ -27,7 +27,7 @@ class FeeTypeController extends Controller
             }
 
             // Apply branch filtering - restrict to accessible branches
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
                     $query->whereIn('branch_id', $accessibleBranchIds);

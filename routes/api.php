@@ -105,7 +105,7 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
     // Auth Routes
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/logout', [AuthController::class, 'logout']);
-    Route::put('/profile', [AuthController::class, 'updateProfile']);
+    Route::match(['put', 'post'], '/profile', [AuthController::class, 'updateProfile']);
     Route::put('/change-password', [AuthController::class, 'changePassword']);
 
     // User Preferences Routes
@@ -149,26 +149,28 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
         Route::post('{id}/sms-gateway-config/send-test', [BranchSmsGatewayConfigController::class, 'sendTest'])
             ->middleware(['permission:bulk_management.edit', 'throttle:5,1']);
 
+        Route::get('bulk-management/dashboard', [SmsBulkQueueLogController::class, 'dashboardStats'])
+            ->middleware('permission:bulk_management.view');
         Route::get('sms-bulk-logs', [SmsBulkQueueLogController::class, 'indexAll'])
             ->middleware('permission:bulk_management.view');
         Route::get('whatsapp-bulk-logs', [WhatsAppBulkQueueLogController::class, 'indexAll'])
             ->middleware('permission:bulk_management.view');
 
-        // SMS templates & bulk send (personalized #tags#)
+        // SMS templates stay available for notification campaigns when Bulk Management is off.
         Route::get('sms-templates', [SmsTemplateController::class, 'indexAll'])
-            ->middleware('permission:bulk_management.view');
+            ->middleware('permission.any:bulk_management.view,notifications.view');
         Route::get('sms-templates/tag-catalog', [SmsTemplateController::class, 'tagCatalog'])
-            ->middleware('permission:bulk_management.view');
+            ->middleware('permission.any:bulk_management.view,notifications.view');
         Route::get('{id}/sms-templates', [SmsTemplateController::class, 'index'])
-            ->middleware('permission:bulk_management.view');
+            ->middleware('permission.any:bulk_management.view,notifications.view');
         Route::post('{id}/sms-templates', [SmsTemplateController::class, 'store'])
-            ->middleware('permission:bulk_management.create');
+            ->middleware('permission.any:bulk_management.create,notifications.create,notifications.edit');
         Route::put('{id}/sms-templates/{templateId}', [SmsTemplateController::class, 'update'])
-            ->middleware('permission:bulk_management.edit');
+            ->middleware('permission.any:bulk_management.edit,notifications.edit,notifications.create');
         Route::delete('{id}/sms-templates/{templateId}', [SmsTemplateController::class, 'destroy'])
-            ->middleware('permission:bulk_management.delete');
+            ->middleware('permission.any:bulk_management.delete,notifications.edit,notifications.delete');
         Route::post('{id}/sms-templates/preview', [SmsTemplateController::class, 'preview'])
-            ->middleware('permission:bulk_management.view');
+            ->middleware('permission.any:bulk_management.view,notifications.view');
         Route::get('{id}/sms-recipient-options', [SmsBulkSendController::class, 'recipientOptions'])
             ->middleware('permission:bulk_management.view');
         Route::get('{id}/sms-student-search', [SmsBulkSendController::class, 'searchStudents'])
@@ -214,10 +216,10 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
 
     // Branch Transfer Routes
     Route::prefix('branch-transfers')->group(function () {
-        Route::get('/', [BranchTransferController::class, 'index']);
+        Route::get('/', [BranchTransferController::class, 'index'])->middleware('permission:branches.view');
         Route::post('/', [BranchTransferController::class, 'store'])->middleware('permission:branches.edit');
-        Route::get('statistics', [BranchTransferController::class, 'getStatistics']);
-        Route::get('{id}', [BranchTransferController::class, 'show']);
+        Route::get('statistics', [BranchTransferController::class, 'getStatistics'])->middleware('permission:branches.view');
+        Route::get('{id}', [BranchTransferController::class, 'show'])->middleware('permission:branches.view');
         Route::post('{id}/approve', [BranchTransferController::class, 'approve'])->middleware('permission:branches.edit');
         Route::post('{id}/reject', [BranchTransferController::class, 'reject'])->middleware('permission:branches.edit');
         Route::post('{id}/complete', [BranchTransferController::class, 'complete'])->middleware('permission:branches.edit');
@@ -225,19 +227,19 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
     });
 
     // Department Routes
-    Route::apiResource('departments', DepartmentController::class)->only(['index', 'show']);
+    Route::apiResource('departments', DepartmentController::class)->only(['index', 'show'])->middleware('permission:departments.view');
     Route::apiResource('departments', DepartmentController::class)->only(['store'])->middleware('permission:departments.create');
     Route::apiResource('departments', DepartmentController::class)->only(['update'])->middleware('permission:departments.edit');
     Route::apiResource('departments', DepartmentController::class)->only(['destroy'])->middleware('permission:departments.delete');
     Route::put('departments/{id}/toggle-status', [DepartmentController::class, 'toggleStatus'])->middleware('permission:departments.edit');
 
     // Subject Routes
-    Route::apiResource('subjects', SubjectController::class)->only(['index', 'show']);
+    Route::apiResource('subjects', SubjectController::class)->only(['index', 'show'])->middleware('permission:subjects.view');
     Route::apiResource('subjects', SubjectController::class)->only(['store'])->middleware('permission:subjects.create');
     Route::apiResource('subjects', SubjectController::class)->only(['update'])->middleware('permission:subjects.edit');
     Route::apiResource('subjects', SubjectController::class)->only(['destroy'])->middleware('permission:subjects.delete');
-    Route::get('subjects/by-grade/{grade}', [SubjectController::class, 'byGrade']);
-    Route::get('subjects/by-department/{departmentId}', [SubjectController::class, 'byDepartment']);
+    Route::get('subjects/by-grade/{grade}', [SubjectController::class, 'byGrade'])->middleware('permission:subjects.view');
+    Route::get('subjects/by-department/{departmentId}', [SubjectController::class, 'byDepartment'])->middleware('permission:subjects.view');
 
     // Global people search (students + teachers/accountants/staff), branch-scoped
     Route::get('global-search/export', [GlobalSearchController::class, 'export'])
@@ -253,50 +255,51 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
     Route::put('teachers/{id}', [TeacherController::class, 'update'])->middleware('permission:teachers.edit');
     Route::delete('teachers/{id}', [TeacherController::class, 'destroy'])->middleware('permission:teachers.delete');
     Route::post('teachers/{id}/restore', [TeacherController::class, 'restore'])->middleware('permission:teachers.delete');
-    Route::post('teachers/{id}/upload-profile-picture', [TeacherController::class, 'uploadProfilePicture']);
+    Route::post('teachers/{id}/upload-profile-picture', [TeacherController::class, 'uploadProfilePicture'])->middleware('permission:teachers.edit');
 
     // Student Routes
     Route::get('students', [StudentController::class, 'index'])->middleware('permission:students.view');
     Route::post('students', [StudentController::class, 'store'])->middleware('permission:students.create');
         Route::get('students/export', [StudentController::class, 'export'])->middleware('permission:students.export');
-    Route::get('students/by-user/{userId}', [StudentController::class, 'getByUserId']);
+    Route::get('students/by-user/{userId}', [StudentController::class, 'getByUserId'])->middleware('permission:students.view');
+    // Students may download their own cards; staff access is enforced in the controllers.
     Route::get('students/{studentUserId}/exam-progress-card.pdf', [\App\Http\Controllers\StudentExamProgressCardController::class, 'download']);
     Route::get('students/{studentUserId}/fee-statement.pdf', [\App\Http\Controllers\StudentFeeStatementController::class, 'download']);
 
     // Promotion routes - MUST come before students/{id} to avoid route conflicts
-    Route::get('students/promotion-dashboard-stats', [StudentController::class, 'getPromotionDashboardStats'])->middleware('permission:students.promote');
-    Route::get('students/promotion-batches', [StudentController::class, 'getPromotionBatches'])->middleware('permission:students.promote');
-    Route::get('students/promotion-batches/{batchId}', [StudentController::class, 'getPromotionBatchDetails'])->middleware('permission:students.promote');
-    Route::post('students/promotion-batches/{batchId}/revert', [StudentController::class, 'revertPromotionBatch'])->middleware('permission:students.promote');
-    Route::post('students/promote', [StudentController::class, 'promote'])->middleware('permission:students.promote');
-    Route::post('students/promote-with-fee-handling', [StudentController::class, 'promoteWithFeeHandling'])->middleware('permission:students.promote');
-    Route::post('students/preview-promotion', [StudentController::class, 'previewPromotion'])->middleware('permission:students.promote');
-    Route::post('students/revert-promotion', [StudentController::class, 'revertPromotion'])->middleware('permission:students.promote');
+    Route::get('students/promotion-dashboard-stats', [StudentController::class, 'getPromotionDashboardStats'])->middleware('permission.any:promotions.view,promotions.promote,students.promote');
+    Route::get('students/promotion-batches', [StudentController::class, 'getPromotionBatches'])->middleware('permission.any:promotions.view,promotions.promote,students.promote');
+    Route::get('students/promotion-batches/{batchId}', [StudentController::class, 'getPromotionBatchDetails'])->middleware('permission.any:promotions.view,promotions.promote,students.promote');
+    Route::post('students/promotion-batches/{batchId}/revert', [StudentController::class, 'revertPromotionBatch'])->middleware('permission.any:promotions.revert,promotions.promote,students.promote');
+    Route::post('students/promote', [StudentController::class, 'promote'])->middleware('permission.any:promotions.promote,students.promote');
+    Route::post('students/promote-with-fee-handling', [StudentController::class, 'promoteWithFeeHandling'])->middleware('permission.any:promotions.promote,students.promote');
+    Route::post('students/preview-promotion', [StudentController::class, 'previewPromotion'])->middleware('permission.any:promotions.promote,students.promote');
+    Route::post('students/revert-promotion', [StudentController::class, 'revertPromotion'])->middleware('permission.any:promotions.revert,promotions.promote,students.promote');
     Route::get('students/{id}/promotion-history', [StudentController::class, 'getPromotionHistory'])->middleware('permission:students.view');
-    Route::get('students/{id}/dues', [StudentController::class, 'getStudentDues']);
+    Route::get('students/{id}/dues', [StudentController::class, 'getStudentDues'])->middleware('permission:fees.view');
 
     // Student CRUD routes with parameters
     Route::get('students/{id}', [StudentController::class, 'show'])->middleware('permission:students.view');
     Route::put('students/{id}', [StudentController::class, 'update'])->middleware('permission:students.edit');
     Route::delete('students/{id}', [StudentController::class, 'destroy'])->middleware('permission:students.delete');
     Route::post('students/{id}/restore', [StudentController::class, 'restore'])->middleware('permission:students.delete');
-    Route::post('students/{id}/upload-profile-picture', [StudentController::class, 'uploadProfilePicture']);
+    Route::post('students/{id}/upload-profile-picture', [StudentController::class, 'uploadProfilePicture'])->middleware('permission:students.edit');
 
     // Class & Section Routes - Full CRUD
     Route::prefix('classes')->group(function () {
-        Route::get('/', [ClassController::class, 'index']);
+        Route::get('/', [ClassController::class, 'index'])->middleware('permission:grades.view');
         Route::post('/', [ClassController::class, 'store'])->middleware('permission:grades.create');
-        Route::get('grades', [ClassController::class, 'getGrades']);
-        Route::get('grade/{grade}/stats', [ClassController::class, 'getGradeStats']);
-        Route::get('sections', [ClassController::class, 'getSections']);
-        Route::get('{id}', [ClassController::class, 'show']);
+        Route::get('grades', [ClassController::class, 'getGrades'])->middleware('permission:grades.view');
+        Route::get('grade/{grade}/stats', [ClassController::class, 'getGradeStats'])->middleware('permission:grades.view');
+        Route::get('sections', [ClassController::class, 'getSections'])->middleware('permission:sections.view');
+        Route::get('{id}', [ClassController::class, 'show'])->middleware('permission:grades.view');
         Route::put('{id}', [ClassController::class, 'update'])->middleware('permission:grades.edit');
         Route::delete('{id}', [ClassController::class, 'destroy'])->middleware('permission:grades.delete');
     });
 
     // Grade Routes - Full CRUD
     Route::get('grades/export', [GradeController::class, 'export'])->middleware('permission:grades.view');
-    Route::apiResource('grades', GradeController::class)->only(['index', 'show'])->parameters([
+    Route::apiResource('grades', GradeController::class)->only(['index', 'show'])->middleware('permission:grades.view')->parameters([
         'grades' => 'value',
     ]);
     Route::apiResource('grades', GradeController::class)->only(['store'])->middleware('permission:grades.create')->parameters([
@@ -310,7 +313,7 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
     ]);
 
     // Student Group Routes
-    Route::apiResource('student-groups', StudentGroupController::class)->only(['index', 'show']);
+    Route::apiResource('student-groups', StudentGroupController::class)->only(['index', 'show'])->middleware('permission:groups.view');
     Route::apiResource('student-groups', StudentGroupController::class)->only(['store'])->middleware('permission:groups.create');
     Route::apiResource('student-groups', StudentGroupController::class)->only(['update'])->middleware('permission:groups.edit');
     Route::apiResource('student-groups', StudentGroupController::class)->only(['destroy'])->middleware('permission:groups.delete');
@@ -319,11 +322,11 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
 
     // Section Routes - Full CRUD
     Route::prefix('sections')->group(function () {
-        Route::get('/', [SectionController::class, 'index']);
+        Route::get('/', [SectionController::class, 'index'])->middleware('permission:sections.view');
         Route::post('/', [SectionController::class, 'store'])->middleware('permission:sections.create');
         Route::get('export', [SectionController::class, 'export'])->middleware('permission:sections.export');
-        Route::get('{id}/subjects', [SectionSubjectController::class, 'getSectionSubjects']);
-        Route::get('{id}', [SectionController::class, 'show']);
+        Route::get('{id}/subjects', [SectionSubjectController::class, 'getSectionSubjects'])->middleware('permission:sections.view');
+        Route::get('{id}', [SectionController::class, 'show'])->middleware('permission:sections.view');
         Route::put('{id}', [SectionController::class, 'update'])->middleware('permission:sections.edit');
         Route::delete('{id}', [SectionController::class, 'destroy'])->middleware('permission:sections.delete');
         Route::put('{id}/toggle-status', [SectionController::class, 'toggleStatus'])->middleware('permission:sections.edit');
@@ -331,7 +334,7 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
 
     // Section-Subject Assignment Routes
     Route::prefix('section-subjects')->group(function () {
-        Route::get('/', [SectionSubjectController::class, 'index']);
+        Route::get('/', [SectionSubjectController::class, 'index'])->middleware('permission:subjects.view');
         Route::post('/', [SectionSubjectController::class, 'assignSubject'])->middleware('permission:subjects.edit');
         Route::post('bulk', [SectionSubjectController::class, 'assignMultipleSubjects'])->middleware('permission:subjects.edit');
         Route::post('copy', [SectionSubjectController::class, 'copySubjects'])->middleware('permission:subjects.edit');
@@ -341,25 +344,27 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
 
     // Homework assignments (app + website)
     Route::prefix('assignments')->group(function () {
-        Route::get('/', [AssignmentController::class, 'index']);
+        Route::get('/', [AssignmentController::class, 'index'])->middleware('permission:assignments.view');
         Route::post('/', [AssignmentController::class, 'store'])->middleware('permission:assignments.create');
-        Route::get('eligible-students', [AssignmentController::class, 'eligibleStudents']);
+        Route::get('eligible-students', [AssignmentController::class, 'eligibleStudents'])->middleware('permission:assignments.view');
         Route::post('preview-recipients', [AssignmentController::class, 'previewRecipients'])->middleware('permission:assignments.create');
         Route::post('{id}/my-submission', [AssignmentController::class, 'storeMySubmission']);
-        Route::get('{id}', [AssignmentController::class, 'show']);
+        Route::get('{id}/submissions', [AssignmentController::class, 'listSubmissions'])->middleware('permission:assignments.view');
+        Route::put('{id}/submissions/{submissionId}', [AssignmentController::class, 'gradeSubmission'])->middleware('permission:assignments.edit');
+        Route::get('{id}', [AssignmentController::class, 'show'])->middleware('permission:assignments.view');
         Route::put('{id}', [AssignmentController::class, 'update'])->middleware('permission:assignments.edit');
         Route::delete('{id}', [AssignmentController::class, 'destroy'])->middleware('permission:assignments.delete');
     });
 
     // Exam Routes
-    Route::apiResource('exams', ExamController::class)->only(['index', 'show']);
+    Route::apiResource('exams', ExamController::class)->only(['index', 'show'])->middleware('permission:exams.view');
     Route::apiResource('exams', ExamController::class)->only(['store'])->middleware('permission:exams.create');
     Route::apiResource('exams', ExamController::class)->only(['update'])->middleware('permission:exams.edit');
     Route::apiResource('exams', ExamController::class)->only(['destroy'])->middleware('permission:exams.delete');
     Route::get('exams/{id}/statistics', [ExamController::class, 'statistics'])->middleware('permission:exams.view');
     Route::post('exam-results', [ExamController::class, 'storeResult'])->middleware('permission:exams.results');
     Route::get('exams/{id}/results', [ExamController::class, 'getResults'])->middleware('permission:exams.view');
-    Route::get('students/{studentId}/results', [ExamController::class, 'getStudentResults']);
+    Route::get('students/{studentId}/results', [ExamController::class, 'getStudentResults'])->middleware('permission:exams.view');
 
     // Exam Terms
     Route::prefix('exam-terms')->group(function () {
@@ -372,20 +377,24 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
 
     // Exam Schedules
     Route::prefix('exam-schedules')->group(function () {
+        // Students may list their own class schedules; staff still need exams.view (enforced in the controller).
         Route::get('/', [ExamScheduleController::class, 'index']);
         Route::post('bulk', [ExamScheduleController::class, 'storeBulk'])->middleware('permission:exams.create');
+        Route::get('batch/{batchUuid}', [ExamScheduleController::class, 'showBatch'])->middleware('permission:exams.view');
+        Route::put('batch/{batchUuid}', [ExamScheduleController::class, 'updateBatch'])->middleware('permission:exams.edit');
         Route::post('/', [ExamScheduleController::class, 'store'])->middleware('permission:exams.create');
-        Route::get('{id}/students', [ExamScheduleController::class, 'getStudents']);
+        Route::get('{id}/students', [ExamScheduleController::class, 'getStudents'])->middleware('permission:exams.view');
         // No numeric constraint: IDs are opaque hashid strings when HASHIDS_ENABLED is on.
-        Route::get('{id}', [ExamScheduleController::class, 'show']);
+        Route::get('{id}', [ExamScheduleController::class, 'show'])->middleware('permission:exams.view');
         Route::put('{id}', [ExamScheduleController::class, 'update'])->middleware('permission:exams.edit');
         Route::delete('{id}', [ExamScheduleController::class, 'destroy'])->middleware('permission:exams.delete');
     });
 
     // Exam Marks
     Route::prefix('exam-marks')->group(function () {
-        Route::get('schedule/{scheduleId}', [ExamMarkController::class, 'getMarks']);
+        Route::get('schedule/{scheduleId}', [ExamMarkController::class, 'getMarks'])->middleware('permission:exams.view');
         Route::post('schedule/{scheduleId}', [ExamMarkController::class, 'storeMarks'])->middleware('permission:exams.results');
+        // Students may read their own marks overview; staff still need exams.view (enforced in the controller).
         Route::get('student/{studentId}/overview', [ExamMarkController::class, 'getStudentMarksOverview']);
         Route::get('student/{studentId}', [ExamMarkController::class, 'getStudentMarks']);
     });
@@ -417,19 +426,20 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
     // Students may read their own fees; other roles still need fees.view (enforced in the controller).
     Route::get('students/{studentId}/fees', [FeeController::class, 'getStudentFees']);
 
-    // Fee Dues routes
+    // Fee Dues routes — literal paths before {id} so export/aging/overdue are not captured as ids.
+    Route::get('fee-dues/export', [FeeDuesController::class, 'exportReport'])->middleware('permission:fees.report');
+    Route::get('fee-dues/student/{studentId}', [FeeDuesController::class, 'getStudentDues']);
+    Route::get('fee-dues/aging-analysis', [FeeDuesController::class, 'getAgingAnalysis'])->middleware('permission:fees.report');
+    Route::get('fee-dues/overdue', [FeeDuesController::class, 'getOverdueFees'])->middleware('permission:fees.report');
+    Route::get('fee-dues/by-type/{studentId}', [FeeDuesController::class, 'getDuesByFeeType'])->middleware('permission:fees.view');
     Route::apiResource('fee-dues', FeeDuesController::class)->only(['index', 'show'])->middleware('permission:fees.view');
     Route::apiResource('fee-dues', FeeDuesController::class)->only(['store'])->middleware('permission:fees.create');
     Route::apiResource('fee-dues', FeeDuesController::class)->only(['update'])->middleware('permission:fees.edit');
     Route::apiResource('fee-dues', FeeDuesController::class)->only(['destroy'])->middleware('permission:fees.delete');
-    Route::get('fee-dues/student/{studentId}', [FeeDuesController::class, 'getStudentDues']);
     Route::post('fee-dues/{id}/apply-payment', [FeeDuesController::class, 'applyPayment'])->middleware('permission:fees.collect');
     Route::post('fee-dues/{id}/waive', [FeeDuesController::class, 'waiveDue'])->middleware('permission:fees.edit');
     Route::post('fee-dues/{id}/revert', [FeeDuesController::class, 'revertDue'])->middleware('permission:fees.edit');
     Route::put('fee-dues/{id}/inline-update', [FeeDuesController::class, 'updateDue'])->middleware('permission:fees.edit');
-    Route::get('fee-dues/aging-analysis', [FeeDuesController::class, 'getAgingAnalysis'])->middleware('permission:fees.report');
-    Route::get('fee-dues/overdue', [FeeDuesController::class, 'getOverdueFees'])->middleware('permission:fees.report');
-    Route::get('fee-dues/by-type/{studentId}', [FeeDuesController::class, 'getDuesByFeeType'])->middleware('permission:fees.view');
 
     // Fee Reports routes
     Route::prefix('fee-reports')->middleware('permission:fees.report')->group(function () {
@@ -439,6 +449,8 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
         Route::get('overdue', [FeeReportController::class, 'overdueReport']);
         Route::get('student-statement/{studentId}', [FeeReportController::class, 'studentStatement']);
         Route::get('aging-analysis', [FeeReportController::class, 'agingAnalysis']);
+        Route::get('{report}/export', [FeeReportController::class, 'exportReport'])
+            ->whereIn('report', ['dues', 'collection', 'overdue', 'aging-analysis']);
     });
 
     // Real-time notifications
@@ -446,40 +458,42 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
 
     // Attendance Routes (specific routes MUST come before apiResource)
     Route::prefix('attendance')->group(function () {
-        Route::get('dashboard', [AttendanceController::class, 'getDashboard']);
-        Route::get('export', [AttendanceController::class, 'export']);
-        Route::get('class-status', [AttendanceController::class, 'getClassStatus']);
+        Route::get('dashboard', [AttendanceController::class, 'getDashboard'])->middleware('permission.any:student_attendance.view,teacher_attendance.view');
+        Route::get('export', [AttendanceController::class, 'export'])->middleware('permission.any:student_attendance.view,teacher_attendance.view');
+        Route::get('class-status', [AttendanceController::class, 'getClassStatus'])->middleware('permission:student_attendance.view');
         Route::post('notify-students', [AttendanceController::class, 'notifyStudents'])->middleware('permission:notifications.create');
-        Route::get('notify-receipts', [AttendanceController::class, 'notifyReceipts']);
+        Route::get('notify-receipts', [AttendanceController::class, 'notifyReceipts'])->middleware('permission:student_attendance.view');
         Route::post('bulk', [AttendanceController::class, 'markBulk'])->middleware('permission:student_attendance.mark');
-        Route::get('report', [AttendanceController::class, 'getReport']);
+        Route::get('report', [AttendanceController::class, 'getReport'])->middleware('permission.any:student_attendance.view,teacher_attendance.view');
+        // Students may read their own attendance; staff still need student_attendance.view (enforced in the controller).
         Route::get('student/{studentId}/overview', [AttendanceController::class, 'getStudentAttendanceOverview']);
         Route::get('student/{studentId}', [AttendanceController::class, 'getStudentAttendance']);
-        Route::get('teacher/{teacherId}', [AttendanceController::class, 'getTeacherAttendance']);
-        Route::get('class/{grade}/{section}', [AttendanceController::class, 'getClassAttendance']);
+        Route::get('teacher/{teacherId}', [AttendanceController::class, 'getTeacherAttendance'])->middleware('permission:teacher_attendance.view');
+        Route::get('class/{grade}/{section}', [AttendanceController::class, 'getClassAttendance'])->middleware('permission:student_attendance.view');
         Route::get('report/{studentId}', [AttendanceController::class, 'generateReport']);
     });
     // Param renamed to {id} so the DecodeHashids middleware (which only decodes
     // id/*Id/*_id route params) converts the hashid token back to an integer for
     // show/update/destroy. Without this the apiResource param {attendance} stays
     // a raw hashid and the controller's where('id', ...) misses → 404.
-    Route::apiResource('attendance', AttendanceController::class)->only(['index', 'show'])->parameters(['attendance' => 'id']);
+    Route::apiResource('attendance', AttendanceController::class)->only(['index', 'show'])->middleware('permission.any:student_attendance.view,teacher_attendance.view')->parameters(['attendance' => 'id']);
     Route::apiResource('attendance', AttendanceController::class)->only(['update'])->middleware('permission:student_attendance.edit')->parameters(['attendance' => 'id']);
     Route::apiResource('attendance', AttendanceController::class)->only(['destroy'])->middleware('permission:student_attendance.delete')->parameters(['attendance' => 'id']);
     Route::apiResource('attendance', AttendanceController::class)->only(['store'])->middleware('permission:student_attendance.mark')->parameters(['attendance' => 'id']);
 
     Route::get('id-cards/me', [IdCardController::class, 'me']);
-    Route::get('id-cards', [IdCardController::class, 'index']);
-    Route::post('id-cards/issue', [IdCardController::class, 'issue']);
-    Route::post('id-cards/verify', [IdCardController::class, 'verify']);
-    Route::get('id-cards/{id}/scans', [IdCardController::class, 'scans']);
-    Route::get('id-cards/{id}/print.pdf', [IdCardController::class, 'print']);
-    Route::post('id-cards/{id}/status', [IdCardController::class, 'updateStatus']);
+    Route::get('id-cards', [IdCardController::class, 'index'])->middleware('permission:id_cards.view');
+    Route::post('id-cards/issue', [IdCardController::class, 'issue'])->middleware('permission:id_cards.view');
+    Route::post('id-cards/verify', [IdCardController::class, 'verify'])->middleware('permission:id_cards.verify');
+    Route::get('id-cards/{id}/scans', [IdCardController::class, 'scans'])->middleware('permission:id_cards.view');
+    Route::get('id-cards/{id}/print.pdf', [IdCardController::class, 'print'])->middleware('permission:id_cards.view');
+    Route::post('id-cards/{id}/status', [IdCardController::class, 'updateStatus'])->middleware('permission:id_cards.view');
 
     // Leave Routes (specific routes MUST come before apiResource)
+    // Students may read their own leave records; staff still need leaves.view (enforced in the controller).
     Route::get('leaves/student/{studentId}', [LeaveController::class, 'getStudentLeaves']);
-    Route::get('leaves/teacher/{teacherId}', [LeaveController::class, 'getTeacherLeaves']);
-    Route::apiResource('leaves', LeaveController::class)->only(['index', 'show']);
+    Route::get('leaves/teacher/{teacherId}', [LeaveController::class, 'getTeacherLeaves'])->middleware('permission:leaves.view');
+    Route::apiResource('leaves', LeaveController::class)->only(['index', 'show'])->middleware('permission:leaves.view');
     // Own applications are allowed without leaves.create / leaves.edit. The controller
     // still requires those permissions to apply or change someone else's leave.
     Route::apiResource('leaves', LeaveController::class)->only(['store']);
@@ -491,7 +505,8 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
     Route::get('book-issues/active', [LibraryController::class, 'getActiveIssues'])->middleware('permission:library.view');
     Route::get('book-issues/overdue', [LibraryController::class, 'getOverdueIssues'])->middleware('permission:library.view');
     Route::post('book-issues/{id}/return', [LibraryController::class, 'returnBook'])->middleware('permission:library.return');
-    Route::get('students/{studentId}/book-issues', [LibraryController::class, 'getStudentIssues'])->middleware('permission:library.view');
+    // Students may read their own book issues; staff still need library.view (enforced in the controller).
+    Route::get('students/{studentId}/book-issues', [LibraryController::class, 'getStudentIssues']);
 
     Route::get('books', [LibraryController::class, 'index'])->middleware('permission:library.view');
     Route::post('books', [LibraryController::class, 'store'])->middleware('permission:library.create');
@@ -630,23 +645,24 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
     Route::get('transport-trips', [TransportTripController::class, 'index'])->middleware('permission:transport.view');
     Route::post('transport-trips', [TransportTripController::class, 'store'])->middleware('permission:transport.create');
     Route::get('transport-trips/{id}', [TransportTripController::class, 'show'])->middleware('permission:transport.view');
-    Route::post('transport-trips/{id}/start', [TransportTripController::class, 'startTrip'])->middleware('permission:transport.edit');
-    Route::post('transport-trips/{id}/complete', [TransportTripController::class, 'completeTrip'])->middleware('permission:transport.edit');
+    Route::post('transport-trips/{id}/start', [TransportTripController::class, 'startTrip'])->middleware('permission.any:transport.edit,transport.view');
+    Route::post('transport-trips/{id}/complete', [TransportTripController::class, 'completeTrip'])->middleware('permission.any:transport.edit,transport.view');
     Route::put('transport-trips/{id}/change-driver', [TransportTripController::class, 'changeDriver'])->middleware('permission:transport.edit');
     Route::put('transport-trips/{id}/change-vehicle', [TransportTripController::class, 'changeVehicle'])->middleware('permission:transport.edit');
     Route::delete('transport-trips/{id}', [TransportTripController::class, 'destroy'])->middleware('permission:transport.delete');
 
     // 5. Live Boarding & Drop
     Route::get('transport-trips/{id}/roster', [TransportBoardingController::class, 'getRoster'])->middleware('permission:transport.view');
-    Route::post('transport-trips/{id}/board', [TransportBoardingController::class, 'markBoarded'])->middleware('permission:transport.edit');
-    Route::post('transport-trips/{id}/unboard', [TransportBoardingController::class, 'unmarkBoarded'])->middleware('permission:transport.edit');
-    Route::post('transport-trips/{id}/drop', [TransportBoardingController::class, 'markDropped'])->middleware('permission:transport.edit');
-    Route::post('transport-trips/{id}/reach-stop', [TransportBoardingController::class, 'reachStop'])->middleware('permission:transport.edit');
+    Route::post('transport-trips/{id}/board', [TransportBoardingController::class, 'markBoarded'])->middleware('permission.any:transport.edit,transport.view');
+    Route::post('transport-trips/{id}/unboard', [TransportBoardingController::class, 'unmarkBoarded'])->middleware('permission.any:transport.edit,transport.view');
+    Route::post('transport-trips/{id}/drop', [TransportBoardingController::class, 'markDropped'])->middleware('permission.any:transport.edit,transport.view');
+    Route::post('transport-trips/{id}/reach-stop', [TransportBoardingController::class, 'reachStop'])->middleware('permission.any:transport.edit,transport.view');
 
     // 6. Live Tracking & ETA
     Route::post('transport-trips/{id}/gps', [TransportTrackingController::class, 'updateGps'])->middleware('permission:transport.edit');
     Route::get('transport-trips/{id}/live-tracking', [TransportTrackingController::class, 'getLiveTracking'])->middleware('permission:transport.view');
-    Route::get('transport/student/{studentUserId}/tracking', [TransportTrackingController::class, 'getStudentTracking'])->middleware('permission:transport.view');
+    // Students may track their own bus; staff still need transport.view (enforced in the controller).
+    Route::get('transport/student/{studentUserId}/tracking', [TransportTrackingController::class, 'getStudentTracking']);
 
     // 7. Finance (Expenses, Fuel, Maintenance, Fees)
     Route::get('transport-expenses', [TransportFinanceController::class, 'getExpenses'])->middleware('permission:transport.view');
@@ -676,13 +692,13 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
         Route::post('trips/{id}/location', [DriverPortalController::class, 'updateLocation']);
     });
 
-    // Event Routes
-    Route::apiResource('events', EventController::class)->only(['index', 'show']);
+    // Event Routes. Literal paths stay before the resource so "upcoming" is not read as an id.
+    Route::get('events/upcoming', [EventController::class, 'getUpcoming'])->middleware('permission:holidays.view');
+    Route::get('events/by-type/{type}', [EventController::class, 'getByType'])->middleware('permission:holidays.view');
+    Route::apiResource('events', EventController::class)->only(['index', 'show'])->middleware('permission:holidays.view');
     Route::apiResource('events', EventController::class)->only(['store'])->middleware('permission:holidays.create');
     Route::apiResource('events', EventController::class)->only(['update'])->middleware('permission:holidays.edit');
     Route::apiResource('events', EventController::class)->only(['destroy'])->middleware('permission:holidays.delete');
-    Route::get('events/upcoming', [EventController::class, 'getUpcoming']);
-    Route::get('events/by-type/{type}', [EventController::class, 'getByType']);
 
     // OLD Holiday Routes - DISABLED (using HolidayController below instead)
     // Route::apiResource('holidays', EventController::class);
@@ -731,7 +747,8 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
     Route::post('transactions/{id}/approve', [TransactionController::class, 'approve'])->middleware('permission:transactions.approve');
     Route::post('transactions/{id}/reject', [TransactionController::class, 'reject'])->middleware('permission:transactions.reject');
 
-    // Invoice Routes - Advanced with transaction integration
+    // Invoice Routes - unused in the current school app. Fees and Accounts cover finance.
+    // Kept so existing invoice records and APIs remain available if the module is restored later.
     Route::prefix('invoices')->group(function () {
         Route::get('/', [InvoiceController::class, 'index'])->middleware('permission:invoices.view');
         Route::get('mine', [InvoiceController::class, 'mine']);
@@ -749,12 +766,12 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
 
     // Holiday Routes - with role-based access
     Route::prefix('holidays')->group(function () {
-        Route::get('/', [HolidayController::class, 'index']);
+        Route::get('/', [HolidayController::class, 'index'])->middleware('permission:holidays.view');
         Route::post('/', [HolidayController::class, 'store'])->middleware('permission:holidays.create');
-        Route::get('export', [HolidayController::class, 'export']);
-        Route::get('upcoming', [HolidayController::class, 'getUpcoming']);
-        Route::get('calendar/{year}/{month}', [HolidayController::class, 'getCalendarData']);
-        Route::get('{id}', [HolidayController::class, 'show']);
+        Route::get('export', [HolidayController::class, 'export'])->middleware('permission:holidays.view');
+        Route::get('upcoming', [HolidayController::class, 'getUpcoming'])->middleware('permission:holidays.view');
+        Route::get('calendar/{year}/{month}', [HolidayController::class, 'getCalendarData'])->middleware('permission:holidays.view');
+        Route::get('{id}', [HolidayController::class, 'show'])->middleware('permission:holidays.view');
         Route::put('{id}', [HolidayController::class, 'update'])->middleware('permission:holidays.edit');
         Route::delete('{id}', [HolidayController::class, 'destroy'])->middleware('permission:holidays.delete');
     });
@@ -788,7 +805,7 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
     });
 
     // Enterprise Audit Logs (SuperAdmin, BranchAdmin & audit_logs.view)
-    Route::prefix('audit-logs')->group(function () {
+    Route::prefix('audit-logs')->middleware('permission:audit_logs.view')->group(function () {
         Route::get('/stats', [AuditLogController::class, 'stats']);
         Route::get('/filters', [AuditLogController::class, 'filters']);
         Route::get('/export', [AuditLogController::class, 'export']);

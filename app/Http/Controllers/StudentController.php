@@ -43,7 +43,8 @@ class StudentController extends Controller
             // 🚀 OPTIMIZED: Select all necessary columns for complete student view
             $query = DB::table('students')
                 ->join('users', 'students.user_id', '=', 'users.id')
-                ->leftJoin('branches', 'students.branch_id', '=', 'branches.id');
+                ->leftJoin('branches', 'students.branch_id', '=', 'branches.id')
+                ->whereNull('students.deleted_at');
 
             // 🔥 APPLY SCHOOL FILTERING - School-level isolation (needed for grade join scoping too)
             $schoolId = $this->getCurrentSchoolId($request);
@@ -139,7 +140,7 @@ class StudentController extends Controller
                 $query->where('students.user_id', $user->id);
             }
 
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
 
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
@@ -325,7 +326,8 @@ class StudentController extends Controller
             }
 
             $query
-                ->where('students.id', $id);
+                ->where('students.id', $id)
+                ->whereNull('students.deleted_at');
 
             // 🔒 A Student may only ever view their OWN record (own-record isolation)
             $user = $request->user();
@@ -333,7 +335,7 @@ class StudentController extends Controller
                 $query->where('students.user_id', $user->id);
             }
 
-            // 🔥 APPLY BRANCH FILTERING - Prevent access to other branches
+            // Tenant filter first so a disabled-campus record can still 403 instead of 404.
             $accessibleBranchIds = $this->getAccessibleBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
@@ -366,6 +368,10 @@ class StudentController extends Controller
                     'success' => false,
                     'message' => 'Student not found',
                 ], 404);
+            }
+
+            if ($user && $user->role !== 'Student' && ! $this->canAccessBranch($request, (int) $student->branch_id)) {
+                return $this->forbiddenResponse('This permission is disabled for this branch');
             }
 
             // Convert to array and ensure all fields are present
@@ -440,6 +446,7 @@ class StudentController extends Controller
                     }
                 })
                 ->where('students.user_id', $userId)
+                ->whereNull('students.deleted_at')
                 ->scopedToTenant('students.branch_id')
                 ->select(
                     'students.id',
@@ -710,8 +717,8 @@ class StudentController extends Controller
 
             DB::beginTransaction();
 
-            // Get student model for file upload handling
-            $studentModel = Student::findOrFail($id);
+            // Get student model for file upload handling (include deactivated/soft-deleted)
+            $studentModel = Student::withTrashed()->findOrFail($id);
 
             // Track whether fee-relevant fields actually changed before running syncAllFees
             $feeRelevantKeys = [
@@ -742,7 +749,7 @@ class StudentController extends Controller
             $this->updateUserFields($request, $student->user_id);
 
             // Only sync transport, hostel, and fee dues if at least one fee-related attribute actually changed
-            $freshStudent = $studentModel->fresh();
+            $freshStudent = Student::withTrashed()->find($id);
             $feeFieldsChanged = false;
             if ($freshStudent) {
                 foreach ($feeRelevantKeys as $fKey) {
@@ -968,7 +975,7 @@ class StudentController extends Controller
             return [];
         }
 
-        $accessible = $this->getAccessibleBranchIds($request);
+        $accessible = $this->permissionScopedBranchIds($request);
         if ($accessible === 'all') {
             return array_values(array_map('intval', $studentIds));
         }
@@ -1045,6 +1052,17 @@ class StudentController extends Controller
                 // Ensure source enrollment exists for history completeness
                 if ($fromAcademicYearId) {
                     $promotionService->ensureSourceEnrollment($student, $fromAcademicYearId, (string) $request->from_grade, $request->user()->id, $fromSection);
+                }
+
+                if ($fromAcademicYearId && (int) $fromAcademicYearId !== $toAcademicYearId) {
+                    DB::table('student_enrollments')
+                        ->where('student_id', $student->id)
+                        ->where('academic_year_id', $fromAcademicYearId)
+                        ->update([
+                            'status' => 'Inactive',
+                            'updated_by' => $request->user()->id,
+                            'updated_at' => now(),
+                        ]);
                 }
 
                 // Create enrollment for target year (history-safe)
@@ -1445,7 +1463,7 @@ class StudentController extends Controller
      */
     protected function getUserBranchId(Request $request): ?int
     {
-        $accessible = $this->getAccessibleBranchIds($request);
+        $accessible = $this->permissionScopedBranchIds($request);
         if ($accessible !== 'all' && is_array($accessible) && ! empty($accessible)) {
             return (int) $accessible[0];
         }
@@ -1458,12 +1476,7 @@ class StudentController extends Controller
      */
     protected function canAccessBranch(Request $request, int $branchId): bool
     {
-        $accessible = $this->getAccessibleBranchIds($request);
-        if ($accessible === 'all') {
-            return true;
-        }
-
-        return is_array($accessible) && in_array((int) $branchId, array_map('intval', $accessible), true);
+        return parent::canAccessBranch($request, $branchId);
     }
 
     /**
@@ -1703,7 +1716,7 @@ class StudentController extends Controller
             $query = $this->buildStudentQuery($request);
 
             // Get all matching records (respecting filters but not pagination)
-            $students = $query->get();
+            $students = \App\Support\ExportSelection::constrain($query->get(), $request);
 
             // Transform data for export
             $exportData = collect($students)->map(function ($student) {
@@ -1808,14 +1821,22 @@ class StudentController extends Controller
             $query->where('students.user_id', $user->id);
         }
 
-        // Apply branch filtering
-        $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+        // Apply branch filtering. Export uses students.export at the route, but
+        // records still come only from campuses where students.view is enabled.
+        $accessibleBranchIds = $this->permissionScopedBranchIds($request);
+        $viewBranchIds = $this->enabledBranchIdsForPermission($request, 'students.view');
         if ($accessibleBranchIds !== 'all') {
-            if (! empty($accessibleBranchIds)) {
-                $query->whereIn('students.branch_id', $accessibleBranchIds);
-            } else {
-                $query->whereRaw('1 = 0');
-            }
+            $accessibleBranchIds = array_values(array_intersect(
+                array_map('intval', (array) $accessibleBranchIds),
+                array_map('intval', $viewBranchIds)
+            ));
+        } else {
+            $accessibleBranchIds = $viewBranchIds;
+        }
+        if (! empty($accessibleBranchIds)) {
+            $query->whereIn('students.branch_id', $accessibleBranchIds);
+        } else {
+            $query->whereRaw('1 = 0');
         }
 
         if ($academicYearId) {
@@ -1934,7 +1955,7 @@ class StudentController extends Controller
     public function uploadProfilePicture(Request $request, $id)
     {
         try {
-            $student = Student::find($id);
+            $student = Student::withTrashed()->find($id);
             if (! $student) {
                 return response()->json([
                     'success' => false,

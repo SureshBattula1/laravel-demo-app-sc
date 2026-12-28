@@ -24,7 +24,7 @@ class ExamTermController extends Controller
             ])->with(['branch:id,name,code']);
 
             // Branch filtering
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 $query->whereIn('branch_id', $accessibleBranchIds ?: [0]);
             }

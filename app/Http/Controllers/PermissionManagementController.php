@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\UnusedSchoolModules;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -36,7 +37,9 @@ class PermissionManagementController extends Controller
                 'modules.slug as module_slug',
                 'permissions.created_at',
                 'permissions.updated_at'
-            );
+            )
+            // Invoice module is unused in the current school app. Fees and Accounts cover finance.
+            ->whereNotIn('modules.slug', UnusedSchoolModules::SLUGS);
 
         // OPTIMIZED Search filter - prefix search for better index usage
         if ($search) {
@@ -104,6 +107,7 @@ class PermissionManagementController extends Controller
                 'permissions.created_at',
                 'permissions.updated_at'
             )
+            ->whereNotIn('modules.slug', UnusedSchoolModules::SLUGS)
             ->orderBy('modules.name')
             ->orderBy('permissions.name')
             ->get();
@@ -133,6 +137,7 @@ class PermissionManagementController extends Controller
                 'permissions.created_at',
                 'permissions.updated_at'
             )
+            ->whereNotIn('modules.slug', UnusedSchoolModules::SLUGS)
             ->orderBy('modules.name')
             ->orderBy('permissions.name')
             ->get();

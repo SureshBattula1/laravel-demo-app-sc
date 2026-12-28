@@ -226,7 +226,7 @@ class TransportRouteController extends Controller
                 $q->where("$table.school_id", $schoolId)->orWhereNull("$table.school_id");
             });
         }
-        $branches = $this->getAccessibleBranchIds($request);
+        $branches = $this->permissionScopedBranchIds($request);
         if ($branches !== 'all') {
             !empty($branches) ? $query->whereIn("$table.branch_id", $branches) : $query->whereRaw('1 = 0');
         }

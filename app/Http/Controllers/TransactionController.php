@@ -628,7 +628,7 @@ class TransactionController extends Controller
             $query = $this->buildTransactionQuery($request);
 
             // Get all matching records (no pagination for export)
-            $transactions = $query->get();
+            $transactions = \App\Support\ExportSelection::constrain($query->get(), $request);
 
             // Transform data for export
             $exportData = collect($transactions)->map(function ($transaction) {

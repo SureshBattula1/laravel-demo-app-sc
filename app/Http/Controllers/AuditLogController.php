@@ -113,7 +113,7 @@ class AuditLogController extends Controller
         $user = $request->user();
         $companyId = $this->getCurrentCompanyId($request);
         $schoolId = $this->getCurrentSchoolId($request);
-        $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+        $accessibleBranchIds = $this->permissionScopedBranchIds($request);
 
         if ($accessibleBranchIds === 'all') {
             if ($schoolId) {

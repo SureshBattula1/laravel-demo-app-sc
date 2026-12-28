@@ -36,7 +36,7 @@ class DatabaseSeeder extends Seeder
 
             $this->command->info('');
             $this->command->info('✅ System seeding completed.');
-            $this->command->info('   Roles: 6 | Modules: '.Module::count().' | Permissions: '.Permission::count());
+            $this->command->info('   Roles: '.Role::count().' | Modules: '.Module::count().' | Permissions: '.Permission::count());
 
             $seedDemo = filter_var(env('SEED_DEMO_SCHOOL', true), FILTER_VALIDATE_BOOLEAN);
             if ($seedDemo) {
@@ -106,6 +106,14 @@ class DatabaseSeeder extends Seeder
                 'name' => 'Student',
                 'slug' => 'student',
                 'description' => 'Student access to view own information',
+                'level' => 5,
+                'is_system_role' => true,
+                'is_active' => true,
+            ],
+            [
+                'name' => 'Driver',
+                'slug' => 'driver',
+                'description' => 'Driver boarding and duty access',
                 'level' => 5,
                 'is_system_role' => true,
                 'is_active' => true,
@@ -313,6 +321,8 @@ class DatabaseSeeder extends Seeder
                 'order' => 17,
                 'permissions' => ['view', 'upload', 'validate', 'commit', 'cancel', 'template'],
             ],
+            // Invoice module is unused in the current school app. Fees and Accounts cover finance.
+            // Kept so existing invoice permissions remain in the database if the module is restored later.
             [
                 'name' => 'Invoices',
                 'slug' => 'invoices',
@@ -489,7 +499,7 @@ class DatabaseSeeder extends Seeder
             'student_attendance.edit', 'student_attendance.delete', 'student_attendance.report', 'student_attendance.export',
             'teacher_attendance.view', 'teacher_attendance.create', 'teacher_attendance.mark',
             'teacher_attendance.edit', 'teacher_attendance.delete', 'teacher_attendance.report', 'teacher_attendance.export',
-            'branches.view', 'branches.create', 'branches.edit', 'branches.delete', 'branches.stats', 'branches.export',
+            'branches.view', 'branches.edit', 'branches.delete', 'branches.stats', 'branches.export',
             'fees.view', 'fees.collect', 'fees.report',
             'admissions.view', 'admissions.create', 'admissions.edit', 'admissions.delete', 'admissions.export',
             'exams.view', 'exams.create', 'exams.edit', 'exams.delete', 'exams.results',
@@ -596,5 +606,15 @@ class DatabaseSeeder extends Seeder
         ])->pluck('id')->toArray();
         $student->permissions()->sync($studentPerms);
         $this->command->info('   ✓ Student: '.count($studentPerms).' permissions');
+
+        $driver = Role::where('slug', 'driver')->first();
+        if ($driver) {
+            $driverPerms = Permission::whereIn('slug', [
+                'dashboard.view',
+                'transport.view',
+            ])->pluck('id')->toArray();
+            $driver->permissions()->sync($driverPerms);
+            $this->command->info('   ✓ Driver: '.count($driverPerms).' permissions');
+        }
     }
 }

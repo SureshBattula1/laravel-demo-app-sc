@@ -38,7 +38,7 @@ class DepartmentController extends Controller
             }
 
             // 🔥 APPLY BRANCH FILTERING - Restrict to accessible branches
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (!empty($accessibleBranchIds)) {
                     // In company-join mode we already restricted by company_id.

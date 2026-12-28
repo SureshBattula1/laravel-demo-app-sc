@@ -90,7 +90,7 @@ class GlobalSearchController extends Controller
             }
 
             $query = $this->resultsQuery($request);
-            $rows = $query ? collect($query->get()) : collect();
+            $rows = $query ? \App\Support\ExportSelection::constrain($query->get(), $request) : collect();
 
             // Flatten to the export column shape (branch_name, name, category, phone, email).
             $exportData = $rows->map(function ($row) {
@@ -144,7 +144,7 @@ class GlobalSearchController extends Controller
         }
 
         $schoolId = $this->getCurrentSchoolId($request);
-        $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+        $accessibleBranchIds = $this->permissionScopedBranchIds($request);
         $user = $request->user();
         $like = "{$term}%";
 
@@ -196,7 +196,7 @@ class GlobalSearchController extends Controller
                 $students->where('students.user_id', $user->id);
             }
 
-            $this->applyBranchScope($students, 'students.branch_id', $accessibleBranchIds);
+            $this->applyBranchScope($students, 'students.branch_id', $this->enabledBranchIdsForPermission($request, 'students.view'));
 
             if ($branchId) {
                 $students->where('students.branch_id', $branchId);
@@ -242,7 +242,7 @@ class GlobalSearchController extends Controller
                 $teachers->where('teachers.user_id', $user->id);
             }
 
-            $this->applyBranchScope($teachers, 'teachers.branch_id', $accessibleBranchIds);
+            $this->applyBranchScope($teachers, 'teachers.branch_id', $this->enabledBranchIdsForPermission($request, 'teachers.view'));
 
             if ($branchId) {
                 $teachers->where('teachers.branch_id', $branchId);

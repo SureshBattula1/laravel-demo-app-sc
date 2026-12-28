@@ -6,6 +6,8 @@ use App\Models\Role;
 use App\Models\Module;
 use App\Models\Permission;
 use App\Models\User;
+use App\Services\BranchFeatureService;
+use App\Support\UnusedSchoolModules;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -48,7 +50,10 @@ class PermissionController extends Controller
             $modules = Module::with('permissions')
                 ->active()
                 ->ordered()
-                ->get();
+                ->get()
+                // Invoice module is unused in the current school app. Fees and Accounts cover finance.
+                ->reject(fn (Module $module) => UnusedSchoolModules::contains($module->slug))
+                ->values();
 
             return response()->json([
                 'success' => true,
@@ -75,6 +80,9 @@ class PermissionController extends Controller
                 ->active()
                 ->ordered()
                 ->get()
+                // Invoice module is unused in the current school app. Fees and Accounts cover finance.
+                ->reject(fn (Module $module) => UnusedSchoolModules::contains($module->slug))
+                ->values()
                 ->map(function($module) {
                     return [
                         'module' => $module->only(['id', 'name', 'slug', 'icon', 'route']),
@@ -112,10 +120,15 @@ class PermissionController extends Controller
     {
         try {
             $user = User::findOrFail($userId);
-            $branchId = $request->input('branch_id');
+            $features = app(BranchFeatureService::class);
+            $branchId = $request->input('branch_id', $features->defaultPermissionBranchId($user));
 
             // Get all effective permissions (role + overrides applied)
-            $permissions = $user->getAllPermissions($branchId);
+            $permissions = $features->filterPermissionCollection(
+                $user,
+                $branchId,
+                $user->getAllPermissions($branchId === 'all' ? null : $branchId)
+            );
             
             // Group by module for easier frontend consumption
             $groupedPermissions = $permissions->groupBy('module_id')->map(function($perms) {
@@ -138,6 +151,8 @@ class PermissionController extends Controller
                     'user' => $user->only(['id', 'first_name', 'last_name', 'email', 'role']),
                     'permissions' => $groupedPermissions,
                     'permission_slugs' => $permissionSlugs,
+                    'enabled_features' => $features->enabledMapForUser($user, $branchId),
+                    'enabled_permissions' => $features->permissionEnabledMapForUser($user, $branchId),
                     'total_count' => count($permissionSlugs)
                 ]
             ]);

@@ -19,7 +19,7 @@ class LibraryDashboardController extends Controller
     public function getSummary(Request $request)
     {
         $branchId = $request->filled('branch_id') ? (int) $request->branch_id : null;
-        $accessibleBranches = $this->getAccessibleBranchIds($request);
+        $accessibleBranches = $this->permissionScopedBranchIds($request);
 
         $copyQuery = LibraryBookCopy::withoutTenantScope();
         $bookQuery = Book::withoutTenantScope();
@@ -77,7 +77,7 @@ class LibraryDashboardController extends Controller
     public function getCirculationTrends(Request $request)
     {
         $branchId = $request->filled('branch_id') ? (int) $request->branch_id : null;
-        $accessibleBranches = $this->getAccessibleBranchIds($request);
+        $accessibleBranches = $this->permissionScopedBranchIds($request);
 
         $months = [];
         for ($i = 5; $i >= 0; $i--) {
@@ -133,7 +133,7 @@ class LibraryDashboardController extends Controller
     public function getPopularBooks(Request $request)
     {
         $branchId = $request->filled('branch_id') ? (int) $request->branch_id : null;
-        $accessibleBranches = $this->getAccessibleBranchIds($request);
+        $accessibleBranches = $this->permissionScopedBranchIds($request);
 
         $query = DB::table('book_issues')
             ->join('books', 'book_issues.book_id', '=', 'books.id')

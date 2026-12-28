@@ -136,7 +136,7 @@ class StudentTransportFeeSyncService
                     $overdueDays = 0;
                     if ($effectiveDueDate && Carbon::parse($effectiveDueDate)->isPast() && $balanceAmount > 0) {
                         $status = 'Overdue';
-                        $overdueDays = max(0, (int) Carbon::now()->diffInDays(Carbon::parse($effectiveDueDate)));
+                        $overdueDays = (int) Carbon::parse($effectiveDueDate)->startOfDay()->diffInDays(Carbon::now()->startOfDay(), true);
                     }
 
                     $feeDue->update([
@@ -165,7 +165,7 @@ class StudentTransportFeeSyncService
                     $status = 'Pending';
                     if ($dueDate && Carbon::parse($dueDate)->isPast() && $fee > 0) {
                         $status = 'Overdue';
-                        $overdueDays = max(0, (int) Carbon::now()->diffInDays(Carbon::parse($dueDate)));
+                        $overdueDays = (int) Carbon::parse($dueDate)->startOfDay()->diffInDays(Carbon::now()->startOfDay(), true);
                     }
 
                     FeeDue::create([

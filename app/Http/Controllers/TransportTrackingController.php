@@ -122,6 +122,23 @@ class TransportTrackingController extends Controller
             $userId = DB::table('users')->where('id', $studentUserId)->value('id')
                 ?? DB::table('students')->where('id', $studentUserId)->value('user_id');
 
+            $viewer = $request->user();
+            if ($viewer && strcasecmp((string) $viewer->role, 'Student') !== 0
+                && ! $viewer->hasPermission('transport.view')) {
+                return $this->forbiddenResponse('You do not have permission to track this bus');
+            }
+            if ($viewer && $userId) {
+                if ($viewer->role === 'Student' && (int) $userId !== (int) $viewer->id) {
+                    return $this->forbiddenResponse('You can only track your own bus');
+                }
+                if ($viewer->role === 'Parent') {
+                    $ownsChild = DB::table('students')->where('user_id', $userId)->where('parent_id', $viewer->id)->exists();
+                    if (! $ownsChild) {
+                        return $this->forbiddenResponse('You can only track buses for your children');
+                    }
+                }
+            }
+
             $assignment = DB::table('student_transport')
                 ->where('student_id', $userId ?: $studentUserId)
                 ->where('status', 'Active')

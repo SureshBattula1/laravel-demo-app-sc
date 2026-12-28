@@ -14,6 +14,10 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 
+/**
+ * Invoice module is unused in the current school app.
+ * Fees and Accounts cover finance. APIs stay available if the module is restored later.
+ */
 class InvoiceController extends Controller
 {
     use PaginatesAndSorts;
@@ -48,7 +52,7 @@ class InvoiceController extends Controller
             }
 
             // 🔥 APPLY BRANCH FILTERING - Restrict to accessible branches
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
                     $query->whereIn('branch_id', $accessibleBranchIds);
@@ -70,8 +74,13 @@ class InvoiceController extends Controller
                 $query->where('student_id', $request->student_id);
             }
 
-            if ($request->has('from_date') && $request->has('to_date')) {
-                $query->byDateRange($request->from_date, $request->to_date);
+            if ($request->filled('from_date') || $request->filled('to_date')) {
+                \App\Support\InclusiveDateRange::apply(
+                    $query,
+                    'invoice_date',
+                    $request->input('from_date'),
+                    $request->input('to_date')
+                );
             }
 
             if ($request->has('overdue') && $request->boolean('overdue')) {
@@ -204,14 +213,13 @@ class InvoiceController extends Controller
                 $query->where('category_id', $request->category_id);
             }
 
-            // Date range filter
-            if ($request->has('from_date') && $request->has('to_date')) {
-                $query->whereBetween('transaction_date', [$request->from_date, $request->to_date]);
-            } elseif ($request->has('from_date')) {
-                $query->where('transaction_date', '>=', $request->from_date);
-            } elseif ($request->has('to_date')) {
-                $query->where('transaction_date', '<=', $request->to_date);
-            }
+            // Inclusive start-to-end date range
+            \App\Support\InclusiveDateRange::apply(
+                $query,
+                'transaction_date',
+                $request->input('from_date'),
+                $request->input('to_date')
+            );
 
             // Exclude transactions already invoiced (unless explicitly requested)
             if (! $request->has('include_invoiced') || ! $request->boolean('include_invoiced')) {
@@ -468,9 +476,13 @@ class InvoiceController extends Controller
 
             $branchId = $user->role === 'BranchAdmin' ? $user->branch_id : $request->branch_id;
             [$academicYearId, $academicYearName] = $this->resolveAcademicYearFromRequest($request);
+            $schoolId = $branchId
+                ? (\App\Models\Branch::query()->where('id', $branchId)->value('school_id') ?? $this->getCurrentSchoolId($request))
+                : $this->getCurrentSchoolId($request);
 
             $invoice = Invoice::create([
                 'invoice_number' => Invoice::generateInvoiceNumber(),
+                'school_id' => $schoolId,
                 'branch_id' => $branchId,
                 'student_id' => $request->student_id,
                 'customer_name' => $request->customer_name,
@@ -609,6 +621,12 @@ class InvoiceController extends Controller
     {
         try {
             $invoice = Invoice::with(['branch', 'createdBy', 'items', 'transactions'])->findOrFail($id);
+            if (! $this->canReadInvoice(request(), $invoice)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'You do not have permission to perform this action',
+                ], 403);
+            }
 
             // Manually load student data if student_id exists
             if ($invoice->student_id) {
@@ -652,6 +670,12 @@ class InvoiceController extends Controller
     {
         try {
             $invoice = Invoice::findOrFail($id);
+            if (! $this->canReadInvoice($request, $invoice)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'You do not have permission to perform this action',
+                ], 403);
+            }
 
             if ($invoice->status === 'Paid') {
                 return response()->json([
@@ -751,6 +775,12 @@ class InvoiceController extends Controller
             }
 
             $invoice = Invoice::findOrFail($id);
+            if (! $this->canReadInvoice(request(), $invoice)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'You do not have permission to perform this action',
+                ], 403);
+            }
 
             if ($invoice->status === 'Paid') {
                 return response()->json([
@@ -781,6 +811,12 @@ class InvoiceController extends Controller
     {
         try {
             $invoice = Invoice::findOrFail($id);
+            if (! $this->canReadInvoice($request, $invoice)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'You do not have permission to perform this action',
+                ], 403);
+            }
 
             $validator = Validator::make($request->all(), [
                 'amount' => 'required|numeric|min:0',
@@ -796,10 +832,17 @@ class InvoiceController extends Controller
                 ], 422);
             }
 
+            if ((float) $request->amount > (float) $invoice->balance_amount) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Payment cannot exceed the remaining invoice balance',
+                ], 422);
+            }
+
             DB::beginTransaction();
 
             $newPaidAmount = $invoice->paid_amount + $request->amount;
-            $newBalance = $invoice->total_amount - $newPaidAmount;
+            $newBalance = max(0, $invoice->total_amount - $newPaidAmount);
 
             $paymentStatus = 'Unpaid';
             $status = $invoice->status;
@@ -847,6 +890,12 @@ class InvoiceController extends Controller
     {
         try {
             $invoice = Invoice::findOrFail($id);
+            if (! $this->canReadInvoice(request(), $invoice)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'You do not have permission to perform this action',
+                ], 403);
+            }
 
             $invoice->update([
                 'status' => 'Sent',
@@ -872,11 +921,19 @@ class InvoiceController extends Controller
     public function getStats(Request $request)
     {
         try {
-            $user = Auth::user();
             $query = Invoice::query();
+            $schoolId = $this->getCurrentSchoolId($request);
+            if ($schoolId) {
+                $query->where('school_id', $schoolId);
+            }
 
-            if ($user->role === 'BranchAdmin') {
-                $query->where('branch_id', $user->branch_id);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
+            if ($accessibleBranchIds !== 'all') {
+                if (! empty($accessibleBranchIds)) {
+                    $query->whereIn('branch_id', $accessibleBranchIds);
+                } else {
+                    $query->whereRaw('1 = 0');
+                }
             }
 
             if ($request->has('branch_id')) {

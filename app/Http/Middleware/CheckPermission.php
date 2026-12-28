@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\BranchFeatureService;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -23,6 +24,19 @@ class CheckPermission
             ], 401);
         }
 
+        $features = app(BranchFeatureService::class);
+        if (! $features->isPermissionEnabledForRequest($request, $permission)) {
+            $moduleSlug = $features->moduleSlugFromPermission($permission);
+            $message = $features->isModuleEnabledForRequest($request, $moduleSlug)
+                ? 'This permission is disabled for this branch'
+                : 'This module is disabled for this branch';
+
+            return response()->json([
+                'success' => false,
+                'message' => $message,
+            ], 403);
+        }
+
         // Branch scope comes from the record in the controller. A client-supplied
         // branch_id must not satisfy this check for a different record.
         if (! $request->user()->hasPermission($permission)) {
@@ -31,6 +45,8 @@ class CheckPermission
                 'message' => 'You do not have permission to perform this action',
             ], 403);
         }
+
+        $features->rememberRequestPermissions($request, [$permission], 'all');
 
         return $next($request);
     }

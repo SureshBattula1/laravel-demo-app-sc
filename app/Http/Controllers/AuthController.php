@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Student;
 use App\Models\User;
+use App\Services\BranchFeatureService;
 use App\Services\SchoolAccountAccessService;
 use App\Services\SignInGuard;
 use Illuminate\Http\Request;
@@ -131,8 +132,7 @@ class AuthController extends Controller
 
             Log::info('User registered successfully', ['user_id' => $user->id, 'email' => $user->email]);
 
-            // Inject effective permissions
-            $user->permissions = $user->getPermissionSlugs($user->branch_id);
+            app(BranchFeatureService::class)->attachAccessPayload($user);
 
             return response()->json([
                 'success' => true,
@@ -252,7 +252,7 @@ class AuthController extends Controller
             if ($user->role === 'Driver') {
                 $user->load(['transportDriver.vehicles.route', 'transportDriver.branch']);
             }
-            $user->permissions = $user->getPermissionSlugs($user->branch_id);
+            app(BranchFeatureService::class)->attachAccessPayload($user);
             $this->attachStudentProfileAvatar($user);
         }
 
@@ -427,7 +427,10 @@ class AuthController extends Controller
             if ($user->role === 'Driver') {
                 $user->load(['transportDriver.vehicles.route', 'transportDriver.branch']);
             }
-            $user->permissions = $user->getPermissionSlugs($user->branch_id);
+            app(BranchFeatureService::class)->attachAccessPayload(
+                $user,
+                $request->query('branch_id', $request->input('branch_id'))
+            );
             $this->attachStudentProfileAvatar($user);
 
             return response()->json([
@@ -451,11 +454,14 @@ class AuthController extends Controller
     {
         try {
             $user = $request->user();
+            $canEditAllFields = in_array((string) $user->role, ['SuperAdmin', 'BranchAdmin', 'Admin'], true);
 
-            $blocked = array_intersect(
-                ['role', 'is_active', 'password', 'branch_id', 'company_id', 'user_type', 'email'],
-                array_keys($request->all())
-            );
+            $blockedKeys = ['role', 'is_active', 'password', 'branch_id', 'company_id', 'user_type'];
+            if (! $canEditAllFields) {
+                $blockedKeys[] = 'email';
+            }
+
+            $blocked = array_intersect($blockedKeys, array_keys($request->all()));
             if ($blocked !== []) {
                 return response()->json([
                     'success' => false,
@@ -463,13 +469,18 @@ class AuthController extends Controller
                 ], 422);
             }
 
-            $validator = Validator::make($request->all(), [
+            $rules = [
                 'first_name' => 'sometimes|string|max:255|regex:/^[a-zA-Z\s]+$/',
                 'last_name' => 'sometimes|string|max:255|regex:/^[a-zA-Z\s]+$/',
-                'phone' => 'sometimes|string|max:20|unique:users,phone,'.$user->id.'|regex:/^[0-9+\-\s()]+$/',
-                'mobile' => 'sometimes|string|max:20|regex:/^[0-9+\-\s()]+$/',
-                'avatar' => 'sometimes|image|mimes:jpeg,png,jpg,gif|max:2048',
-            ]);
+                'phone' => 'sometimes|nullable|string|max:20|unique:users,phone,'.$user->id.'|regex:/^[0-9+\-\s()]*$/',
+                'mobile' => 'sometimes|nullable|string|max:20|regex:/^[0-9+\-\s()]*$/',
+                'avatar' => 'sometimes|image|mimes:jpeg,png,jpg,gif,webp|max:2048',
+            ];
+            if ($canEditAllFields) {
+                $rules['email'] = 'sometimes|required|email|max:255|unique:users,email,'.$user->id;
+            }
+
+            $validator = Validator::make($request->all(), $rules);
 
             if ($validator->fails()) {
                 return response()->json([
@@ -489,10 +500,15 @@ class AuthController extends Controller
                 $updateData['last_name'] = strip_tags($request->last_name);
             }
             if ($request->has('phone')) {
-                $updateData['phone'] = preg_replace('/[^0-9+\-\s()]/', '', $request->phone);
+                $phone = preg_replace('/[^0-9+\-\s()]/', '', (string) $request->phone);
+                $updateData['phone'] = $phone !== '' ? $phone : null;
             }
             if ($request->has('mobile')) {
-                $updateData['mobile'] = preg_replace('/[^0-9+\-\s()]/', '', $request->mobile);
+                $mobile = preg_replace('/[^0-9+\-\s()]/', '', (string) $request->mobile);
+                $updateData['mobile'] = $mobile !== '' ? $mobile : null;
+            }
+            if ($canEditAllFields && $request->filled('email')) {
+                $updateData['email'] = strtolower(trim((string) $request->email));
             }
 
             if ($request->hasFile('avatar')) {
@@ -507,6 +523,7 @@ class AuthController extends Controller
             Log::info('Profile updated', ['user_id' => $user->id]);
 
             $user->refresh();
+            $user->load('branch');
             $this->attachStudentProfileAvatar($user);
 
             return response()->json([

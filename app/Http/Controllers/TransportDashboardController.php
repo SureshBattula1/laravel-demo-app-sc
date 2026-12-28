@@ -14,7 +14,7 @@ class TransportDashboardController extends Controller
             $date = $request->input('date', date('Y-m-d'));
             $branchId = $request->filled('branch_id') ? (int) $request->branch_id : null;
             $schoolId = $this->getCurrentSchoolId($request);
-            $accessibleBranches = $this->getAccessibleBranchIds($request);
+            $accessibleBranches = $this->permissionScopedBranchIds($request);
 
             // Base queries helper
             $applyScope = function ($query, string $table) use ($schoolId, $accessibleBranches, $branchId) {

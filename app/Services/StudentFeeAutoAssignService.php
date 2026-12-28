@@ -27,6 +27,7 @@ class StudentFeeAutoAssignService
         try {
             DB::beginTransaction();
 
+            $this->assignGradeFeeDues($student);
             $this->syncTransportFee($student);
             $this->syncHostelFee($student);
             $this->syncConcession($student);
@@ -37,6 +38,74 @@ class StudentFeeAutoAssignService
             Log::error('StudentFeeAutoAssignService::syncAllFees failed: '.$e->getMessage(), [
                 'student_id' => $student->id,
                 'trace' => $e->getTraceAsString(),
+            ]);
+        }
+    }
+
+    /**
+     * Create grade fee dues for a student from active fee structures.
+     */
+    public function assignGradeFeeDues(Student $student): void
+    {
+        try {
+            $academicYearId = $this->academicYearContext->id(false) ?: $student->academic_year_id;
+            $academicYearName = $academicYearId
+                ? (\App\Models\AcademicYear::query()->where('id', $academicYearId)->value('name') ?? $student->academic_year)
+                : $student->academic_year;
+
+            $structures = FeeStructure::query()
+                ->where('is_active', true)
+                ->where('branch_id', $student->branch_id)
+                ->whereNotIn('fee_type', ['Transport', 'Transport Fee', 'Hostel', 'Hostel Fee'])
+                ->where(function ($q) use ($student) {
+                    $q->where('grade', $student->grade)
+                        ->orWhere('grade', 'Grade '.$student->grade)
+                        ->orWhere('grade', str_replace('Grade ', '', (string) $student->grade));
+                });
+
+            if ($academicYearId && \Illuminate\Support\Facades\Schema::hasColumn('fee_structures', 'academic_year_id')) {
+                $structures->where(function ($q) use ($academicYearId, $academicYearName) {
+                    $q->where('academic_year_id', $academicYearId);
+                    if ($academicYearName) {
+                        $q->orWhere(function ($legacy) use ($academicYearName) {
+                            $legacy->whereNull('academic_year_id')->where('academic_year', $academicYearName);
+                        });
+                    }
+                });
+            } elseif ($academicYearName) {
+                $structures->where('academic_year', $academicYearName);
+            }
+
+            foreach ($structures->get() as $structure) {
+                $exists = FeeDue::query()
+                    ->where('student_id', $student->id)
+                    ->where('fee_structure_id', $structure->id)
+                    ->exists();
+                if ($exists) {
+                    continue;
+                }
+
+                $amount = (float) $structure->amount;
+                $dueDate = $structure->due_date ?: now()->addMonth()->toDateString();
+                FeeDue::create([
+                    'student_id' => $student->id,
+                    'fee_structure_id' => $structure->id,
+                    'academic_year' => $academicYearName,
+                    'academic_year_id' => $academicYearId,
+                    'original_grade' => (string) $student->grade,
+                    'current_grade' => (string) $student->grade,
+                    'original_amount' => $amount,
+                    'paid_amount' => 0,
+                    'balance_amount' => $amount,
+                    'due_date' => $dueDate,
+                    'overdue_days' => 0,
+                    'status' => 'Pending',
+                    'fee_type' => $structure->fee_type ?: 'General Fee',
+                ]);
+            }
+        } catch (\Throwable $e) {
+            Log::error('StudentFeeAutoAssignService::assignGradeFeeDues failed: '.$e->getMessage(), [
+                'student_id' => $student->id,
             ]);
         }
     }
@@ -211,7 +280,7 @@ class StudentFeeAutoAssignService
                     $overdueDays = 0;
                     if ($dueDate && Carbon::parse($dueDate)->isPast() && $balanceAmount > 0) {
                         $status = 'Overdue';
-                        $overdueDays = max(0, (int) Carbon::now()->diffInDays(Carbon::parse($dueDate)));
+                        $overdueDays = (int) Carbon::parse($dueDate)->startOfDay()->diffInDays(Carbon::now()->startOfDay(), true);
                     }
 
                     $feeDue->update([
@@ -234,7 +303,7 @@ class StudentFeeAutoAssignService
                     $status = 'Pending';
                     if ($dueDate && Carbon::parse($dueDate)->isPast() && $hostelFee > 0) {
                         $status = 'Overdue';
-                        $overdueDays = max(0, (int) Carbon::now()->diffInDays(Carbon::parse($dueDate)));
+                        $overdueDays = (int) Carbon::parse($dueDate)->startOfDay()->diffInDays(Carbon::now()->startOfDay(), true);
                     }
 
                     FeeDue::create([

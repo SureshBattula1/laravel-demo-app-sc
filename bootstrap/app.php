@@ -25,6 +25,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'role' => \App\Http\Middleware\CheckRole::class,
             'permission' => \App\Http\Middleware\CheckPermission::class,
+            'permission.any' => \App\Http\Middleware\CheckPermissionAny::class,
+            'branch.feature' => \App\Http\Middleware\CheckBranchFeature::class,
             'branch.access' => \App\Http\Middleware\CheckBranchAccess::class,
             'api.logger' => \App\Http\Middleware\ApiLogger::class,
             'company.auth' => \App\Http\Middleware\CompanyAuthMiddleware::class,

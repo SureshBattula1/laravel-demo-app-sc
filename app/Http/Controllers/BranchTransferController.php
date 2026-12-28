@@ -28,17 +28,16 @@ class BranchTransferController extends Controller
                 'approver:id,first_name,last_name',
             ]);
 
-            $user = Auth::user();
-
-            // Filter based on user role
-            if ($user->role === 'BranchAdmin') {
-                $branch = Branch::find($user->branch_id);
-                $branchIds = $branch ? $branch->getDescendantIds() : [$user->branch_id];
-
-                $query->where(function ($q) use ($branchIds) {
-                    $q->whereIn('from_branch_id', $branchIds)
-                        ->orWhereIn('to_branch_id', $branchIds);
-                });
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
+            if ($accessibleBranchIds !== 'all') {
+                if (empty($accessibleBranchIds)) {
+                    $query->whereRaw('1 = 0');
+                } else {
+                    $query->where(function ($q) use ($accessibleBranchIds) {
+                        $q->whereIn('from_branch_id', $accessibleBranchIds)
+                            ->orWhereIn('to_branch_id', $accessibleBranchIds);
+                    });
+                }
             }
 
             // Filters
@@ -48,6 +47,14 @@ class BranchTransferController extends Controller
 
             if ($request->has('transfer_type')) {
                 $query->where('transfer_type', $request->transfer_type);
+            }
+
+            if ($request->filled('branch_id')) {
+                $branchId = $request->branch_id;
+                $query->where(function ($q) use ($branchId) {
+                    $q->where('from_branch_id', $branchId)
+                        ->orWhere('to_branch_id', $branchId);
+                });
             }
 
             if ($request->has('from_branch_id')) {
@@ -112,6 +119,10 @@ class BranchTransferController extends Controller
                     'success' => false,
                     'errors' => $validator->errors(),
                 ], 422);
+            }
+
+            if (! $this->canAccessBranch($request, (int) $request->from_branch_id)) {
+                return $this->forbiddenResponse('You do not have access to the source campus');
             }
 
             // Validate user belongs to source branch
@@ -219,9 +230,26 @@ class BranchTransferController extends Controller
                 ], 404);
             }
 
+            $payload = $transfer->toArray();
+            if ($transfer->transfer_type === 'Student') {
+                $student = DB::table('students')
+                    ->where('user_id', $transfer->user_id)
+                    ->first(['id', 'grade', 'section']);
+                $payload['student_id'] = $student->id ?? null;
+                $payload['student_grade'] = $student->grade ?? null;
+                $payload['student_section'] = $student->section ?? null;
+                $payload['requires_destination_class'] = $student
+                    ? ! $this->destinationHasClass(
+                        (int) $transfer->to_branch_id,
+                        $student->grade ?? null,
+                        $student->section ?? null
+                    )
+                    : false;
+            }
+
             return response()->json([
                 'success' => true,
-                'data' => $transfer,
+                'data' => $payload,
             ]);
 
         } catch (\Exception $e) {
@@ -416,12 +444,43 @@ class BranchTransferController extends Controller
                 ], 400);
             }
 
+            if (! $this->canAccessBranch($request, (int) $transfer->to_branch_id)) {
+                return $this->forbiddenResponse('You cannot complete a transfer into an inaccessible campus');
+            }
+
             // Check if effective date has passed
             if ($transfer->effective_date && Carbon::parse($transfer->effective_date)->isFuture()) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Transfer effective date has not arrived yet',
                 ], 400);
+            }
+
+            $destinationGrade = $request->input('destination_grade');
+            $destinationSection = $request->input('destination_section');
+            $studentRecord = null;
+            if ($transfer->transfer_type === 'Student') {
+                $studentRecord = DB::table('students')->where('user_id', $transfer->user_id)->first(['id', 'grade', 'section']);
+                if ($studentRecord && ! $this->destinationHasClass(
+                    (int) $transfer->to_branch_id,
+                    $studentRecord->grade ?? null,
+                    $studentRecord->section ?? null
+                )) {
+                    if ($destinationGrade === null || $destinationGrade === '' || $destinationSection === null || $destinationSection === '') {
+                        return response()->json([
+                            'success' => false,
+                            'message' => 'Destination campus does not have the student\'s current class. Choose a destination grade and section.',
+                            'requires_destination_class' => true,
+                        ], 422);
+                    }
+                    if (! $this->destinationHasClass((int) $transfer->to_branch_id, (string) $destinationGrade, (string) $destinationSection)) {
+                        return response()->json([
+                            'success' => false,
+                            'message' => 'Selected destination grade or section does not exist on the destination campus.',
+                            'requires_destination_class' => true,
+                        ], 422);
+                    }
+                }
             }
 
             DB::beginTransaction();
@@ -432,13 +491,29 @@ class BranchTransferController extends Controller
                 'branch_id' => $transfer->to_branch_id,
             ]);
 
+            DB::table('user_roles')
+                ->where('user_id', $transfer->user_id)
+                ->update([
+                    'branch_id' => $transfer->to_branch_id,
+                    'updated_at' => now(),
+                ]);
+
             // Update domain tables and branch enrollments
             if ($transfer->transfer_type === 'Student') {
-                $studentRecord = DB::table('students')->where('user_id', $transfer->user_id)->first(['id']);
                 if ($studentRecord) {
                     $studentUpdate = ['branch_id' => $transfer->to_branch_id, 'updated_at' => now()];
                     if ($toSchoolId) {
                         $studentUpdate['school_id'] = $toSchoolId;
+                    }
+                    $classChanged = $destinationGrade !== null && $destinationGrade !== ''
+                        && ! $this->destinationHasClass(
+                            (int) $transfer->to_branch_id,
+                            $studentRecord->grade ?? null,
+                            $studentRecord->section ?? null
+                        );
+                    if ($classChanged) {
+                        $studentUpdate['grade'] = (string) $destinationGrade;
+                        $studentUpdate['section'] = (string) $destinationSection;
                     }
                     DB::table('students')->where('id', $studentRecord->id)->update($studentUpdate);
 
@@ -447,10 +522,34 @@ class BranchTransferController extends Controller
                         if ($toSchoolId) {
                             $enrollmentUpdate['school_id'] = $toSchoolId;
                         }
+                        if ($classChanged) {
+                            $enrollmentUpdate['grade'] = (string) $destinationGrade;
+                            $enrollmentUpdate['section'] = (string) $destinationSection;
+                        }
                         DB::table('student_enrollments')
                             ->where('student_id', $studentRecord->id)
                             ->where('status', 'Active')
                             ->update($enrollmentUpdate);
+                    }
+
+                    $openDues = \App\Models\FeeDue::query()
+                        ->where('student_id', $studentRecord->id)
+                        ->whereIn('status', ['Pending', 'PartiallyPaid', 'Overdue'])
+                        ->get();
+                    foreach ($openDues as $due) {
+                        $metadata = $due->metadata ?? [];
+                        $metadata['transferred_from_branch_id'] = $transfer->from_branch_id;
+                        $metadata['transferred_to_branch_id'] = $transfer->to_branch_id;
+                        $metadata['copied_on_transfer_at'] = now()->toIso8601String();
+                        $due->update(['metadata' => $metadata]);
+                    }
+
+                    app(\App\Services\StudentTransportFeeSyncService::class)->handleUnassignment((int) $transfer->user_id);
+                    if (\Illuminate\Support\Facades\Schema::hasTable('student_transport')) {
+                        DB::table('student_transport')
+                            ->where('student_id', $transfer->user_id)
+                            ->where('status', 'Active')
+                            ->update(['status' => 'Inactive', 'updated_at' => now()]);
                     }
                 }
                 $transfer->fromBranch->decrement('current_enrollment');
@@ -461,6 +560,14 @@ class BranchTransferController extends Controller
                     $teacherUpdate['school_id'] = $toSchoolId;
                 }
                 DB::table('teachers')->where('user_id', $transfer->user_id)->update($teacherUpdate);
+            } elseif ($transfer->transfer_type === 'Staff') {
+                if (\Illuminate\Support\Facades\Schema::hasTable('staff')) {
+                    $staffUpdate = ['branch_id' => $transfer->to_branch_id, 'updated_at' => now()];
+                    if ($toSchoolId && \Illuminate\Support\Facades\Schema::hasColumn('staff', 'school_id')) {
+                        $staffUpdate['school_id'] = $toSchoolId;
+                    }
+                    DB::table('staff')->where('user_id', $transfer->user_id)->update($staffUpdate);
+                }
             }
 
             // Mark transfer as completed
@@ -563,8 +670,22 @@ class BranchTransferController extends Controller
             $dateTo = $request->input('date_to', Carbon::now());
 
             $query = BranchTransfer::whereBetween('transfer_date', [$dateFrom, $dateTo]);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
+            if ($accessibleBranchIds !== 'all') {
+                if (empty($accessibleBranchIds)) {
+                    $query->whereRaw('1 = 0');
+                } else {
+                    $query->where(function ($q) use ($accessibleBranchIds) {
+                        $q->whereIn('from_branch_id', $accessibleBranchIds)
+                            ->orWhereIn('to_branch_id', $accessibleBranchIds);
+                    });
+                }
+            }
 
             if ($branchId) {
+                if ($accessibleBranchIds !== 'all' && ! in_array((int) $branchId, $accessibleBranchIds, true)) {
+                    return $this->forbiddenResponse('You do not have access to this campus');
+                }
                 $query->where(function ($q) use ($branchId) {
                     $q->where('from_branch_id', $branchId)
                         ->orWhere('to_branch_id', $branchId);
@@ -611,5 +732,40 @@ class BranchTransferController extends Controller
                 'message' => 'Failed to fetch transfer statistics',
             ], 500);
         }
+    }
+
+    /**
+     * Whether the destination campus currently offers this grade (and section, when set).
+     */
+    private function destinationHasClass(int $branchId, mixed $grade, mixed $section): bool
+    {
+        if ($grade === null || trim((string) $grade) === '') {
+            return false;
+        }
+
+        $gradeValue = (string) $grade;
+        if (\Illuminate\Support\Facades\Schema::hasTable('grades')) {
+            $gradeQuery = DB::table('grades')->where('value', $gradeValue);
+            if (\Illuminate\Support\Facades\Schema::hasColumn('grades', 'branch_id')) {
+                $gradeQuery->where('branch_id', $branchId);
+            }
+            if (! $gradeQuery->exists()) {
+                return false;
+            }
+        }
+
+        if ($section === null || trim((string) $section) === '') {
+            return true;
+        }
+
+        if (! \Illuminate\Support\Facades\Schema::hasTable('sections')) {
+            return true;
+        }
+
+        return DB::table('sections')
+            ->where('branch_id', $branchId)
+            ->where('grade_level', $gradeValue)
+            ->where('name', (string) $section)
+            ->exists();
     }
 }

@@ -90,7 +90,7 @@ class SectionSubjectController extends Controller
                 ]);
 
             // 🔥 APPLY BRANCH FILTERING
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (!empty($accessibleBranchIds)) {
                     $query->whereIn('branch_id', $accessibleBranchIds);

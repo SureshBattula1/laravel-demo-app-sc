@@ -68,14 +68,14 @@ class DashboardController extends Controller
                     'to_date' => $toDate,
                     'label' => $this->getPeriodLabel($request->get('period', 'today'), $fromDate, $toDate)
                 ],
-                'overview' => $this->getOverviewStats($accessibleBranchIds),
-                'attendance' => $this->getAttendanceStats($accessibleBranchIds, $fromDate, $toDate),
-                'fees' => $this->getFeesStats($accessibleBranchIds, $fromDate, $toDate),
-                'fees_by_class' => $this->getFeesByGradeSection($accessibleBranchIds),
-                'trends' => $this->getTrendData($accessibleBranchIds, $fromDate, $toDate),
-                'quick_stats' => $this->getQuickStats($accessibleBranchIds, $fromDate, $toDate),
-                'financial' => $this->getFinancialStats($accessibleBranchIds, $fromDate, $toDate),
-                'birthdays' => $this->getTodayBirthdays($accessibleBranchIds),
+                'overview' => $this->getOverviewStats($this->widgetBranchIds($request, $accessibleBranchIds, 'students.view')),
+                'attendance' => $this->getAttendanceStats($this->widgetBranchIds($request, $accessibleBranchIds, 'student_attendance.view'), $fromDate, $toDate),
+                'fees' => $this->getFeesStats($this->widgetBranchIds($request, $accessibleBranchIds, 'fees.view'), $fromDate, $toDate),
+                'fees_by_class' => $this->getFeesByGradeSection($this->widgetBranchIds($request, $accessibleBranchIds, 'fees.view')),
+                'trends' => $this->getTrendData($this->widgetBranchIds($request, $accessibleBranchIds, 'students.view'), $fromDate, $toDate),
+                'quick_stats' => $this->getQuickStats($this->widgetBranchIds($request, $accessibleBranchIds, 'students.view'), $fromDate, $toDate),
+                'financial' => $this->getFinancialStats($this->widgetBranchIds($request, $accessibleBranchIds, 'accounts.view'), $fromDate, $toDate),
+                'birthdays' => $this->getTodayBirthdays($this->widgetBranchIds($request, $accessibleBranchIds, 'students.view')),
             ];
 
             $stats = $this->applyRoleDashboardContext($stats, $user);
@@ -124,9 +124,15 @@ class DashboardController extends Controller
                 ];
             
             case 'custom':
+                $from = $request->get('from_date', Carbon::today()->toDateString());
+                $to = $request->get('to_date', Carbon::today()->toDateString());
+                if ($from > $to) {
+                    [$from, $to] = [$to, $from];
+                }
+
                 return [
-                    'from' => $request->get('from_date', Carbon::today()->toDateString()),
-                    'to' => $request->get('to_date', Carbon::today()->toDateString())
+                    'from' => $from,
+                    'to' => $to,
                 ];
             
             default:
@@ -392,6 +398,18 @@ class DashboardController extends Controller
         return $candidate;
     }
 
+    /**
+     * @param  array<int>|string  $branchIds
+     * @return list<int>
+     */
+    private function widgetBranchIds(Request $request, array|string $branchIds, string $permissionSlug): array
+    {
+        $base = is_array($branchIds) ? array_map('intval', $branchIds) : $this->enabledBranchIdsForPermission($request, 'dashboard.view');
+        $allowed = $this->enabledBranchIdsForPermission($request, $permissionSlug);
+
+        return array_values(array_intersect($base, $allowed));
+    }
+
     private function birthdayOnYear(int $year, int $month, int $day): Carbon
     {
         $safeDay = min($day, Carbon::create($year, $month, 1)->daysInMonth);
@@ -406,7 +424,8 @@ class DashboardController extends Controller
     {
         // STUDENT ATTENDANCE - Single aggregated query
         $studentAttQuery = DB::table('student_attendance')
-            ->whereBetween('date', [$fromDate, $toDate]);
+            ->where('date', '>=', $fromDate)
+            ->where('date', '<=', $toDate);
         
         if ($branchIds !== 'all' && !empty($branchIds)) {
             $studentAttQuery->whereIn('branch_id', $branchIds);
@@ -422,7 +441,8 @@ class DashboardController extends Controller
         
         // TEACHER ATTENDANCE - Single aggregated query
         $teacherAttQuery = DB::table('teacher_attendance')
-            ->whereBetween('date', [$fromDate, $toDate]);
+            ->where('date', '>=', $fromDate)
+            ->where('date', '<=', $toDate);
         
         if ($branchIds !== 'all' && !empty($branchIds)) {
             $teacherAttQuery->whereIn('branch_id', $branchIds);
@@ -546,10 +566,7 @@ class DashboardController extends Controller
 
     private function buildParentPersonalDashboardStats($user): array
     {
-        $childrenIds = User::where('parent_id', $user->id)
-            ->where('role', 'Student')
-            ->pluck('id')
-            ->toArray();
+        $childrenIds = $this->parentChildUserIds($user);
 
         if (empty($childrenIds)) {
             return [
@@ -635,8 +652,13 @@ class DashboardController extends Controller
             
             if ($period !== 'today') {
                 $feesQuery->where(function($q) use ($fromDate, $toDate) {
-                    $q->whereBetween('payment_date', [$fromDate, $toDate])
-                      ->orWhereBetween(DB::raw('DATE(created_at)'), [$fromDate, $toDate]);
+                    $q->where(function ($paymentDate) use ($fromDate, $toDate) {
+                        $paymentDate->where('payment_date', '>=', $fromDate)
+                            ->where('payment_date', '<=', $toDate);
+                    })->orWhere(function ($createdAt) use ($fromDate, $toDate) {
+                        $createdAt->whereDate('created_at', '>=', $fromDate)
+                            ->whereDate('created_at', '<=', $toDate);
+                    });
                 });
             } else {
                 // For 'today', show ALL fees but mark recent ones
@@ -685,7 +707,8 @@ class DashboardController extends Controller
             
             $transactionQuery = DB::table('transactions')
                 ->where('status', 'Approved')
-                ->whereBetween('transaction_date', [$fromDate, $toDate]);
+                ->where('transaction_date', '>=', $fromDate)
+                ->where('transaction_date', '<=', $toDate);
             
             if ($branchIds !== 'all' && !empty($branchIds)) {
                 $transactionQuery->whereIn('branch_id', $branchIds);
@@ -707,7 +730,8 @@ class DashboardController extends Controller
             $incomeByModeQuery = DB::table('transactions')
                 ->where('status', 'Approved')
                 ->where('type', 'Income')
-                ->whereBetween('transaction_date', [$fromDate, $toDate]);
+                ->where('transaction_date', '>=', $fromDate)
+                ->where('transaction_date', '<=', $toDate);
             
             if ($branchIds !== 'all' && !empty($branchIds)) {
                 $incomeByModeQuery->whereIn('branch_id', $branchIds);
@@ -727,7 +751,8 @@ class DashboardController extends Controller
             $expensesByModeQuery = DB::table('transactions')
                 ->where('status', 'Approved')
                 ->where('type', 'Expense')
-                ->whereBetween('transaction_date', [$fromDate, $toDate]);
+                ->where('transaction_date', '>=', $fromDate)
+                ->where('transaction_date', '<=', $toDate);
             
             if ($branchIds !== 'all' && !empty($branchIds)) {
                 $expensesByModeQuery->whereIn('branch_id', $branchIds);
@@ -821,7 +846,8 @@ class DashboardController extends Controller
                 ->join('students as s', 'sa.student_id', '=', 's.user_id')
                 ->leftJoin('grades as g', 's.grade', '=', 'g.value')
                 ->where('s.student_status', 'Active')
-                ->whereBetween('sa.date', [$fromDate, $toDate]);
+                ->where('sa.date', '>=', $fromDate)
+                ->where('sa.date', '<=', $toDate);
             
             if ($branchIds !== 'all' && !empty($branchIds)) {
                 $attendanceQuery->whereIn('sa.branch_id', $branchIds);
@@ -997,7 +1023,8 @@ class DashboardController extends Controller
         try {
             // New admissions in selected period
             $newAdmissionsQuery = DB::table('students')
-                ->whereBetween('admission_date', [$fromDate, $toDate])
+                ->where('admission_date', '>=', $fromDate)
+                ->where('admission_date', '<=', $toDate)
                 ->where('student_status', 'Active');
             
             if ($branchIds !== 'all' && !empty($branchIds)) {
@@ -1273,7 +1300,7 @@ class DashboardController extends Controller
             // Parents can only view their children's results
             if ($user->role == 'Parent' && $studentId) {
                 // Verify the student belongs to this parent
-                $student = User::where('id', $studentId)
+                $student = \App\Models\Student::where('user_id', $studentId)
                     ->where('parent_id', $user->id)
                     ->first();
                 
@@ -1351,9 +1378,7 @@ class DashboardController extends Controller
             }
 
             // FIXED: Load all children at once - NO N+1!
-            $childrenIds = User::where('parent_id', $parentId)
-                ->where('role', 'Student')
-                ->pluck('id');
+            $childrenIds = collect($this->parentChildUserIds((object) ['id' => $parentId]));
 
             if ($childrenIds->isEmpty()) {
                 return response()->json([
@@ -1553,9 +1578,7 @@ class DashboardController extends Controller
     {
         try {
             // FIXED: Load children once, get IDs
-            $childrenIds = User::where('parent_id', $user->id)
-                ->where('role', 'Student')
-                ->pluck('id');
+            $childrenIds = collect($this->parentChildUserIds($user));
             
             if ($childrenIds->isEmpty()) {
                 return [
@@ -1764,10 +1787,19 @@ class DashboardController extends Controller
         }
     }
 
+    private function parentChildUserIds($user): array
+    {
+        return \App\Models\Student::where('parent_id', $user->id)
+            ->whereNotNull('user_id')
+            ->pluck('user_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
     private function getChildrenAttendance($user, $limit)
     {
         try {
-            $children = User::where('parent_id', $user->id)->where('role', 'Student')->pluck('id');
+            $children = collect($this->parentChildUserIds($user));
             
             return Attendance::with('student')
                 ->whereIn('student_id', $children)

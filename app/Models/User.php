@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use App\Services\BranchFeatureService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\HasApiTokens;
@@ -199,6 +200,11 @@ class User extends Authenticatable
      */
     public function hasPermission(string $permissionSlug, ?int $branchId = null): bool
     {
+        $features = app(BranchFeatureService::class);
+        if (! $features->isPermissionEnabledForUser($this, $permissionSlug, $branchId ?? $features->defaultPermissionBranchId($this))) {
+            return false;
+        }
+
         if ($this->isSuperAdmin()) {
             return true;
         }
@@ -243,8 +249,15 @@ class User extends Authenticatable
      */
     public function hasAnyPermission(array $permissions, ?int $branchId = null): bool
     {
+        $features = app(BranchFeatureService::class);
+        $permissions = $features->filterPermissionSlugs(
+            $this,
+            $branchId ?? $features->defaultPermissionBranchId($this),
+            $permissions
+        );
+
         if ($this->isSuperAdmin()) {
-            return true;
+            return $permissions !== [];
         }
 
         if (empty($permissions)) {
@@ -322,17 +335,25 @@ class User extends Authenticatable
      *
      * SuperAdmin receives every permission slug (login payload + frontend guards).
      */
-    public function getAllPermissions(?int $branchId = null): Collection
+    public function getAllPermissions(mixed $branchId = null): Collection
     {
+        $roleBranchId = is_numeric($branchId) ? (int) $branchId : null;
+
         if ($this->isSuperAdmin()) {
-            return collect(DB::table('permissions')->get());
+            $all = collect(DB::table('permissions')->get());
+
+            return app(BranchFeatureService::class)->filterPermissionCollection(
+                $this,
+                $branchId ?? app(BranchFeatureService::class)->defaultPermissionBranchId($this),
+                $all
+            );
         }
 
         // STEP 1: Get all permissions from all assigned roles
         $rolePermissionIds = \DB::table('user_roles')
             ->join('role_permissions', 'user_roles.role_id', '=', 'role_permissions.role_id')
             ->where('user_roles.user_id', $this->id)
-            ->when($branchId, fn ($q) => $q->where(fn ($qq) => $qq->whereNull('user_roles.branch_id')->orWhere('user_roles.branch_id', $branchId)
+            ->when($roleBranchId, fn ($q) => $q->where(fn ($qq) => $qq->whereNull('user_roles.branch_id')->orWhere('user_roles.branch_id', $roleBranchId)
             ))
             ->distinct()
             ->pluck('role_permissions.permission_id')
@@ -349,7 +370,7 @@ class User extends Authenticatable
         // STEP 2: Apply user-specific permission overrides
         $userOverrides = \DB::table('user_permissions')
             ->where('user_id', $this->id)
-            ->when($branchId, fn ($q) => $q->where(fn ($qq) => $qq->whereNull('branch_id')->orWhere('branch_id', $branchId)
+            ->when($roleBranchId, fn ($q) => $q->where(fn ($qq) => $qq->whereNull('branch_id')->orWhere('branch_id', $roleBranchId)
             ))
             ->get();
 
@@ -370,15 +391,26 @@ class User extends Authenticatable
             }
         }
 
-        return $finalPermissions->values();
+        return app(BranchFeatureService::class)->filterPermissionCollection(
+            $this,
+            $branchId ?? app(BranchFeatureService::class)->defaultPermissionBranchId($this),
+            $finalPermissions->values()
+        );
     }
 
     /**
      * Get all permission slugs for this user
      */
-    public function getPermissionSlugs(?int $branchId = null): array
+    public function getPermissionSlugs(mixed $branchId = null): array
     {
-        return $this->getAllPermissions($branchId)->pluck('slug')->toArray();
+        $features = app(BranchFeatureService::class);
+        $requested = $branchId ?? $features->defaultPermissionBranchId($this);
+
+        return $features->filterPermissionSlugs(
+            $this,
+            $requested,
+            $this->getAllPermissions($branchId)->pluck('slug')->toArray()
+        );
     }
 
     /**

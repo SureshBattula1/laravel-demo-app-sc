@@ -19,25 +19,7 @@ class FeeReportService
     public function duesReport($filters = []): array
     {
         $query = FeeDue::with(['student.user', 'feeStructure']);
-
-        // Apply filters
-        if (isset($filters['branch_id'])) {
-            $query->whereHas('student', function($q) use ($filters) {
-                $q->where('branch_id', $filters['branch_id']);
-            });
-        }
-
-        if (isset($filters['grade'])) {
-            $query->where('current_grade', $filters['grade']);
-        }
-
-        if (isset($filters['fee_type'])) {
-            $query->where('fee_type', $filters['fee_type']);
-        }
-
-        if (isset($filters['status'])) {
-            $query->where('status', $filters['status']);
-        }
+        $this->applyDueFilters($query, $filters, true);
 
         $dues = $query->get();
 
@@ -62,6 +44,8 @@ class FeeReportService
     {
         $query = FeeDue::where('status', 'CarriedForward')
             ->with(['student.user', 'feeStructure']);
+
+        $this->applyStudentCampusFilter($query, $filters);
 
         // Apply filters
         if (isset($filters['from_grade'])) {
@@ -105,22 +89,28 @@ class FeeReportService
     public function collectionReport($filters = []): array
     {
         $query = FeePayment::whereIn('payment_status', ['Completed', 'Partial'])
-            ->with(['feeStructure', 'student.user']);
+            ->with(['feeStructure', 'student']);
 
-        // Apply date range
-        if (isset($filters['from_date'])) {
-            $query->where('payment_date', '>=', $filters['from_date']);
-        }
+        \App\Support\InclusiveDateRange::apply(
+            $query,
+            'payment_date',
+            $filters['from_date'] ?? null,
+            $filters['to_date'] ?? null,
+            true
+        );
 
-        if (isset($filters['to_date'])) {
-            $query->where('payment_date', '<=', $filters['to_date']);
-        }
+        $this->applyRelatedCampusFilter($query, $filters, 'feeStructure');
+        $this->applyAcademicYearFilter($query, $filters);
+        $this->applyCollectionStudentFilters($query, $filters);
 
-        // Apply branch filter
-        if (isset($filters['branch_id'])) {
-            $query->whereHas('feeStructure', function($q) use ($filters) {
-                $q->where('branch_id', $filters['branch_id']);
+        if (! empty($filters['fee_type'])) {
+            $query->whereHas('feeStructure', function ($q) use ($filters) {
+                $q->where('fee_type', $filters['fee_type']);
             });
+        }
+
+        if (! empty($filters['payment_status'])) {
+            $query->where('payment_status', $filters['payment_status']);
         }
 
         $payments = $query->get();
@@ -160,16 +150,7 @@ class FeeReportService
               });
         })->with(['student.user', 'feeStructure']);
 
-        // Apply filters
-        if (isset($filters['branch_id'])) {
-            $query->whereHas('student', function($q) use ($filters) {
-                $q->where('branch_id', $filters['branch_id']);
-            });
-        }
-
-        if (isset($filters['grade'])) {
-            $query->where('current_grade', $filters['grade']);
-        }
+        $this->applyDueFilters($query, $filters);
 
         $overdueFees = $query->get();
 
@@ -263,11 +244,7 @@ class FeeReportService
         $query = FeeDue::with(['student.user', 'feeStructure']);
 
         // Apply filters
-        if (isset($filters['branch_id'])) {
-            $query->whereHas('student', function($q) use ($filters) {
-                $q->where('branch_id', $filters['branch_id']);
-            });
-        }
+        $this->applyStudentCampusFilter($query, $filters);
 
         if (isset($filters['grade'])) {
             $query->where('current_grade', $filters['grade']);
@@ -305,12 +282,7 @@ class FeeReportService
         $query = FeeDue::where('status', '!=', 'Paid')
             ->with(['student.user', 'feeStructure']);
 
-        // Apply filters
-        if (isset($filters['branch_id'])) {
-            $query->whereHas('student', function($q) use ($filters) {
-                $q->where('branch_id', $filters['branch_id']);
-            });
-        }
+        $this->applyDueFilters($query, $filters);
 
         $dues = $query->get();
 
@@ -353,11 +325,7 @@ class FeeReportService
         $query = FeeDue::with(['student.user']);
 
         // Apply filters
-        if (isset($filters['branch_id'])) {
-            $query->whereHas('student', function($q) use ($filters) {
-                $q->where('branch_id', $filters['branch_id']);
-            });
-        }
+        $this->applyStudentCampusFilter($query, $filters);
 
         if (isset($filters['academic_year'])) {
             $query->where('academic_year', $filters['academic_year']);
@@ -385,6 +353,112 @@ class FeeReportService
                 'fee_types_count' => $summary->count()
             ]
         ];
+    }
+
+    private function applyStudentCampusFilter($query, array $filters): void
+    {
+        $this->applyRelatedCampusFilter($query, $filters, 'student');
+    }
+
+    private function applyDueFilters($query, array $filters, bool $defaultOutstanding = false): void
+    {
+        $this->applyStudentCampusFilter($query, $filters);
+        $this->applyAcademicYearFilter($query, $filters);
+
+        if (! empty($filters['grade'])) {
+            $query->where('current_grade', $filters['grade']);
+        }
+
+        if (! empty($filters['section'])) {
+            $query->whereHas('student', function ($q) use ($filters) {
+                $q->where('section', $filters['section']);
+            });
+        }
+
+        if (! empty($filters['fee_type'])) {
+            $query->where('fee_type', $filters['fee_type']);
+        }
+
+        if (! empty($filters['status'])) {
+            $query->where('status', $filters['status']);
+        } elseif ($defaultOutstanding) {
+            $query->where('balance_amount', '>', 0)->where('status', '!=', 'Paid');
+        }
+
+        \App\Support\InclusiveDateRange::apply(
+            $query,
+            'due_date',
+            $filters['from_date'] ?? null,
+            $filters['to_date'] ?? null
+        );
+    }
+
+    private function applyAcademicYearFilter($query, array $filters): void
+    {
+        if (! empty($filters['academic_year_id'])) {
+            $ayId = (int) $filters['academic_year_id'];
+            $ayName = $filters['academic_year'] ?? \App\Models\AcademicYear::find($ayId)?->name;
+            $query->where(function ($q) use ($ayId, $ayName) {
+                $q->where('academic_year_id', $ayId);
+                if ($ayName) {
+                    $q->orWhere(function ($legacy) use ($ayName) {
+                        $legacy->whereNull('academic_year_id')->where('academic_year', $ayName);
+                    });
+                }
+            });
+
+            return;
+        }
+
+        if (! empty($filters['academic_year'])) {
+            $query->where('academic_year', $filters['academic_year']);
+        }
+    }
+
+    private function applyCollectionStudentFilters($query, array $filters): void
+    {
+        if (empty($filters['grade']) && empty($filters['section'])) {
+            return;
+        }
+
+        $studentQuery = Student::query();
+        if (! empty($filters['grade'])) {
+            $studentQuery->where('grade', $filters['grade']);
+        }
+        if (! empty($filters['section'])) {
+            $studentQuery->where('section', $filters['section']);
+        }
+        if (! empty($filters['branch_id'])) {
+            $studentQuery->where('branch_id', $filters['branch_id']);
+        } elseif (isset($filters['branch_ids']) && is_array($filters['branch_ids'])) {
+            $studentQuery->whereIn('branch_id', $filters['branch_ids'] ?: [0]);
+        }
+
+        $userIds = $studentQuery->pluck('user_id')->filter()->values()->all();
+        $query->whereIn('student_id', $userIds ?: [0]);
+    }
+
+    private function applyRelatedCampusFilter($query, array $filters, string $relation): void
+    {
+        if (! empty($filters['branch_id'])) {
+            $query->whereHas($relation, function ($q) use ($filters) {
+                $q->where('branch_id', $filters['branch_id']);
+            });
+
+            return;
+        }
+
+        if (isset($filters['branch_ids']) && is_array($filters['branch_ids'])) {
+            $ids = array_values(array_map('intval', $filters['branch_ids']));
+            if ($ids === []) {
+                $query->whereRaw('1 = 0');
+
+                return;
+            }
+            $query->whereHas($relation, function ($q) use ($ids) {
+                $q->whereIn('branch_id', $ids);
+            });
+        }
     }
 }
 

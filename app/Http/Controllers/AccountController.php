@@ -22,7 +22,7 @@ class AccountController extends Controller
             $financialYear = $request->get('financial_year', $this->getCurrentFinancialYear());
             $fromDate = $request->get('from_date');
             $toDate = $request->get('to_date');
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             $user = $request->user();
 
             // Super Admin with company_id: see all accounts/income/expense of that company only (all branches of company)
@@ -199,7 +199,7 @@ class AccountController extends Controller
             ]);
 
             // Restrict to accessible branches: branch-wise for normal users, company's branches for Super Admin with company_id
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (empty($accessibleBranchIds)) {
                     $query->whereRaw('1 = 0');

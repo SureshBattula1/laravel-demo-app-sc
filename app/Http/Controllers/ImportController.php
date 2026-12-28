@@ -34,7 +34,7 @@ class ImportController extends Controller
             // Scope the record counts to the branches the current user can access (role-wise),
             // matching the rest of the app — a BranchAdmin should see their own totals, not the
             // global figure across every school. SuperAdmin (=> 'all') still sees everything.
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
 
             $studentQuery = \DB::table('students')->whereNull('deleted_at');
             $teacherQuery = \DB::table('teachers')->whereNull('deleted_at');

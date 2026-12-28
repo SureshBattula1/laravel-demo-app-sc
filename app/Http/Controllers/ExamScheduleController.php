@@ -19,6 +19,28 @@ class ExamScheduleController extends Controller
     public function index(Request $request)
     {
         try {
+            if ($this->deniesStudentExamRead($request)) {
+                return $this->studentRecordReadDeniedResponse();
+            }
+
+            $user = $request->user();
+            if ($this->isStudentUser($user)) {
+                $ownStudent = \App\Models\Student::where('user_id', $user->id)->first();
+                if (! $ownStudent) {
+                    return response()->json([
+                        'success' => true,
+                        'data' => [],
+                        'meta' => [
+                            'current_page' => 1,
+                            'per_page' => 15,
+                            'total' => 0,
+                            'last_page' => 1,
+                        ],
+                    ]);
+                }
+                $request->merge(['student_id' => $ownStudent->id]);
+            }
+
             // Select only existing columns based on actual table structure
             $query = ExamSchedule::select([
                 'id', 'exam_id', 'batch_uuid', 'subject_id', 'grade', 'section',
@@ -45,7 +67,7 @@ class ExamScheduleController extends Controller
             // - Super admin: all branches of company (or all if no company context)
             // - Branch admin / cross-branch: branches they can access
             // - Regular user: only their branch's exams
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds === 'all') {
                 $schoolId = $this->getCurrentSchoolId($request);
                 if ($schoolId) {
@@ -369,12 +391,75 @@ class ExamScheduleController extends Controller
         }
     }
 
+    public function showBatch(Request $request, string $batchUuid)
+    {
+        $schedules = ExamSchedule::with(['exam:id,name,branch_id,school_id', 'subject:id,name,code'])
+            ->where('batch_uuid', $batchUuid)
+            ->orderBy('exam_date')
+            ->orderBy('start_time')
+            ->get();
+
+        if ($schedules->isEmpty()) {
+            return response()->json(['success' => false, 'message' => 'Schedule group not found'], 404);
+        }
+
+        $first = $schedules->first();
+        if (! $this->canAccessSchedule($request, $first)) {
+            return response()->json(['success' => false, 'message' => 'Schedule group not found'], 404);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'batch_uuid' => $batchUuid,
+                'exam_id' => $first->exam_id,
+                'grade' => $first->grade,
+                'section' => $first->section,
+                'schedules' => $schedules,
+            ],
+        ]);
+    }
+
+    public function updateBatch(Request $request, string $batchUuid)
+    {
+        $schedules = ExamSchedule::with('exam')->where('batch_uuid', $batchUuid)->get();
+        if ($schedules->isEmpty()) {
+            return response()->json(['success' => false, 'message' => 'Schedule group not found'], 404);
+        }
+        if (! $this->canAccessSchedule($request, $schedules->first())) {
+            return response()->json(['success' => false, 'message' => 'Schedule group not found'], 404);
+        }
+
+        $rows = $request->input('schedules', []);
+        foreach ($rows as $row) {
+            if (empty($row['id'])) {
+                continue;
+            }
+            $schedule = $schedules->firstWhere('id', $row['id']);
+            if (! $schedule) {
+                continue;
+            }
+            $schedule->update([
+                'exam_date' => $row['exam_date'] ?? $schedule->exam_date,
+                'start_time' => $row['start_time'] ?? $schedule->start_time,
+                'end_time' => $row['end_time'] ?? $schedule->end_time,
+                'duration' => $row['duration'] ?? $schedule->duration,
+                'total_marks' => $row['total_marks'] ?? $schedule->total_marks,
+                'passing_marks' => $row['passing_marks'] ?? $schedule->passing_marks,
+                'room_number' => $row['room_number'] ?? $schedule->room_number,
+                'instructions' => $row['instructions'] ?? $schedule->instructions,
+            ]);
+        }
+
+        return $this->showBatch($request, $batchUuid);
+    }
+
     public function show(Request $request, $id)
     {
         try {
             $schedule = ExamSchedule::with(['exam:id,name,branch_id,school_id', 'subject:id,name,code'])
                 ->select([
-                    'id', 'exam_id', 'subject_id', 'grade', 'section',
+                    'id', 'exam_id', 'batch_uuid', 'subject_id', 'grade', 'section',
                     'exam_date', 'start_time', 'end_time', 'duration',
                     'total_marks', 'passing_marks', 'room_number', 'invigilator_id',
                     'instructions', 'created_at', 'updated_at',
@@ -489,7 +574,7 @@ class ExamScheduleController extends Controller
         if (! $exam) {
             return false;
         }
-        $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+        $accessibleBranchIds = $this->permissionScopedBranchIds($request);
         if ($accessibleBranchIds === 'all') {
             $schoolId = $this->getCurrentSchoolId($request);
             if ($schoolId) {

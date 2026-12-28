@@ -234,7 +234,9 @@ abstract class Controller
     {
         $companyId = $this->getCurrentCompanyId($request);
         if ($companyId) {
-            $query->where('company_id', $companyId);
+            $query->where(function ($q) use ($companyId) {
+                $q->where('company_id', $companyId)->orWhereNull('company_id');
+            });
         }
 
         return $query;
@@ -309,11 +311,94 @@ abstract class Controller
         }
 
         $isStudent = $user->role === 'Student' || $user->user_type === 'Student';
+        if ($isStudent && (int) $user->id === (int) $student->user_id) {
+            return false;
+        }
 
-        return ! ($isStudent && (int) $user->id === (int) $student->user_id);
+        return true;
+    }
+
+    /**
+     * Resolve a student for fee reads. The route id is the student's user id.
+     * Fall back to students.id only when that number is not itself a user id,
+     * so a missing own record cannot be mistaken for another student's primary key.
+     */
+    protected function findStudentForFeeRead($studentId)
+    {
+        $student = \App\Models\Student::where('user_id', $studentId)->first();
+        if ($student) {
+            return $student;
+        }
+
+        $userExists = \Illuminate\Support\Facades\DB::table('users')->where('id', $studentId)->exists();
+        if ($userExists) {
+            return null;
+        }
+
+        return \App\Models\Student::find($studentId);
     }
 
     protected function studentFeeReadDeniedResponse()
+    {
+        return response()->json([
+            'success' => false,
+            'message' => 'You do not have permission to perform this action',
+        ], 403);
+    }
+
+    protected function isStudentUser($user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        return strcasecmp((string) $user->role, 'Student') === 0
+            || strcasecmp((string) ($user->user_type ?? ''), 'Student') === 0;
+    }
+
+    /**
+     * Staff need student_attendance.view. A student may read only their own attendance.
+     */
+    protected function deniesStudentAttendanceRead(Request $request, $ownerUserId): bool
+    {
+        $user = $request->user();
+        if (! $user) {
+            return true;
+        }
+
+        if ($user->hasPermission('student_attendance.view')) {
+            return $this->studentIsReadingSomeoneElse($request, $ownerUserId);
+        }
+
+        return ! ($this->isStudentUser($user) && (int) $user->id === (int) $ownerUserId);
+    }
+
+    /**
+     * Staff need exams.view. A student may read only their own exam records.
+     */
+    protected function deniesStudentExamRead(Request $request, $ownerUserId = null): bool
+    {
+        $user = $request->user();
+        if (! $user) {
+            return true;
+        }
+
+        if ($user->hasPermission('exams.view')) {
+            return $ownerUserId !== null && $this->studentIsReadingSomeoneElse($request, $ownerUserId);
+        }
+
+        if (! $this->isStudentUser($user)) {
+            return true;
+        }
+
+        if ($ownerUserId === null) {
+            return false;
+        }
+
+        return (int) $user->id !== (int) $ownerUserId;
+    }
+
+    protected function studentRecordReadDeniedResponse()
     {
         return response()->json([
             'success' => false,
@@ -327,11 +412,14 @@ abstract class Controller
     protected function studentIsReadingSomeoneElse(Request $request, $ownerUserId): bool
     {
         $user = $request->user();
-        if (! $user || strcasecmp((string) $user->role, 'Student') !== 0) {
+        if (! $user) {
             return false;
         }
+        if (strcasecmp((string) $user->role, 'Student') === 0) {
+            return (int) $user->id !== (int) $ownerUserId;
+        }
 
-        return (int) $user->id !== (int) $ownerUserId;
+        return false;
     }
 
     protected function otherStudentHiddenResponse()
@@ -467,7 +555,7 @@ abstract class Controller
      */
     protected function applyBranchFilter($query, Request $request, $branchColumn = 'branch_id', $schoolColumn = null)
     {
-        $accessibleBranches = $this->getAccessibleBranchIds($request);
+        $accessibleBranches = $this->permissionScopedBranchIds($request);
 
         // SuperAdmin or users with cross-branch permission: no filter needed
         if ($accessibleBranches === 'all') {
@@ -487,22 +575,99 @@ abstract class Controller
     }
 
     /**
+     * Tenant-accessible campuses whose current route permission is enabled.
+     *
+     * @return array<int>|string
+     */
+    protected function permissionScopedBranchIds(Request $request): array|string
+    {
+        return app(\App\Services\BranchFeatureService::class)->enabledBranchIdsForRequest(
+            $request,
+            $this->getAccessibleBranchIds($request)
+        );
+    }
+
+    /**
+     * Campus IDs enabled for a specific permission slug, used by always-on dashboard widgets.
+     *
+     * @return list<int>
+     */
+    protected function enabledBranchIdsForPermission(Request $request, string $permissionSlug): array
+    {
+        $ids = app(\App\Services\BranchFeatureService::class)->enabledBranchIdsForRequest(
+            $request,
+            $this->getAccessibleBranchIds($request),
+            [$permissionSlug],
+            'all'
+        );
+
+        if ($ids === 'all') {
+            return app(\App\Services\BranchFeatureService::class)->resolveAccessibleBranchIdList(
+                $this->getAccessibleBranchIds($request),
+                $request
+            );
+        }
+
+        return $ids;
+    }
+
+    /**
      * Check if user can access specific branch
      */
     protected function canAccessBranch(Request $request, int $branchId): bool
     {
         $accessibleBranches = $this->getAccessibleBranchIds($request);
 
-        if ($accessibleBranches === 'all') {
+        $tenantAllowed = $accessibleBranches === 'all' || in_array($branchId, $accessibleBranches);
+        if (! $tenantAllowed) {
+            return false;
+        }
+
+        $user = $request->user();
+        if ($user && in_array($user->role, ['Student', 'Parent', 'Driver'], true)) {
             return true;
         }
 
-        return in_array($branchId, $accessibleBranches);
+        return app(\App\Services\BranchFeatureService::class)->campusAllowsRequest($request, $branchId);
     }
 
     /**
      * Check if user can manage (edit/delete) in specific branch
      */
+    /**
+     * Staff with transport.edit may operate any accessible trip.
+     * Drivers may operate only trips assigned to their driver profile.
+     */
+    protected function canOperateTrip(Request $request, $trip): bool
+    {
+        $user = $request->user();
+        if (! $user || ! $trip) {
+            return false;
+        }
+
+        if (strcasecmp((string) $user->role, 'Driver') === 0) {
+            return $this->driverOwnsTrip($user, $trip);
+        }
+
+        return $user->hasPermission('transport.edit')
+            && $this->canAccessBranch($request, (int) $trip->branch_id);
+    }
+
+    protected function driverOwnsTrip($user, $trip): bool
+    {
+        $driver = \App\Models\TransportDriver::query()->where('user_id', $user->id)->first();
+        if (! $driver && ! empty($user->email)) {
+            $driver = \App\Models\TransportDriver::query()->where('email', $user->email)->first();
+        }
+        if (! $driver) {
+            return false;
+        }
+
+        $tripDriverId = $trip->transport_driver_id ?? $trip->driver_id ?? null;
+
+        return $tripDriverId !== null && (int) $tripDriverId === (int) $driver->id;
+    }
+
     protected function canManageBranch(Request $request, int $branchId): bool
     {
         $user = $request->user();
@@ -513,7 +678,7 @@ abstract class Controller
 
         // Check manage permission
         if ($user->canManageAllBranches()) {
-            return true;
+            return $this->canAccessBranch($request, $branchId);
         }
 
         // Otherwise, check normal access

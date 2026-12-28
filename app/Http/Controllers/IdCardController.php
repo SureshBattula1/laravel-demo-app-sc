@@ -44,6 +44,11 @@ class IdCardController extends Controller
                 return response()->json(['success' => false, 'message' => 'You do not have access to this branch'], 403);
             }
             $query->where('branch_id', $branchId);
+        } else {
+            $accessible = $this->permissionScopedBranchIds($request);
+            if ($accessible !== 'all') {
+                $query->whereIn('branch_id', $accessible ?: [0]);
+            }
         }
         if ($request->filled('grade')) {
             $query->where('grade', $request->grade);
@@ -91,11 +96,23 @@ class IdCardController extends Controller
 
         $users = collect();
         if (! empty($data['user_id'])) {
-            $users->push(User::query()->findOrFail($data['user_id']));
+            $target = User::query()->findOrFail($data['user_id']);
+            if ($target->branch_id && ! $this->canAccessBranch($request, (int) $target->branch_id)) {
+                return response()->json(['success' => false, 'message' => 'You do not have access to this branch'], 403);
+            }
+            $users->push($target);
         } else {
             $students = Student::query()->where('student_status', 'Active');
             if (! empty($data['branch_id'])) {
+                if (! $this->canAccessBranch($request, (int) $data['branch_id'])) {
+                    return response()->json(['success' => false, 'message' => 'You do not have access to this branch'], 403);
+                }
                 $students->where('branch_id', (int) $data['branch_id']);
+            } else {
+                $accessible = $this->permissionScopedBranchIds($request);
+                if ($accessible !== 'all') {
+                    $students->whereIn('branch_id', $accessible ?: [0]);
+                }
             }
             if (! empty($data['grade'])) {
                 $students->where('grade', $data['grade']);
@@ -173,6 +190,10 @@ class IdCardController extends Controller
         if (! $request->user()->hasPermission('id_cards.view')) {
             return $this->denied();
         }
+        $card = IdCard::query()->findOrFail($id);
+        if ($card->branch_id && ! $this->canAccessBranch($request, (int) $card->branch_id)) {
+            return response()->json(['success' => false, 'message' => 'You do not have access to this branch'], 403);
+        }
         $rows = IdCardScan::query()
             ->where('id_card_id', $id)
             ->latest('id')
@@ -189,6 +210,9 @@ class IdCardController extends Controller
             return $this->denied();
         }
         $card = IdCard::query()->findOrFail($id);
+        if ($card->branch_id && ! $this->canAccessBranch($request, (int) $card->branch_id)) {
+            return response()->json(['success' => false, 'message' => 'You do not have access to this branch'], 403);
+        }
         $user = User::query()->findOrFail($card->user_id);
         $facts = $this->cards->factsFor($user, $card->academic_year_id);
         $html = '<html><body style="font-family:sans-serif"><h2>'.e($facts['school_name']).'</h2>'

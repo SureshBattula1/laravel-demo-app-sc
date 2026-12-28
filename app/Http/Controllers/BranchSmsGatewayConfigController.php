@@ -277,7 +277,7 @@ class BranchSmsGatewayConfigController extends Controller
 
     protected function userCanAccessBranch(Request $request, int $branchId): bool
     {
-        $accessible = $this->getAccessibleBranchIds($request);
+        $accessible = $this->permissionScopedBranchIds($request);
         if ($accessible === 'all') {
             return true;
         }

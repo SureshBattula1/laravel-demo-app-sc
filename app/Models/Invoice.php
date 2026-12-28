@@ -14,6 +14,7 @@ class Invoice extends Model
 
     protected $fillable = [
         'invoice_number',
+        'school_id',
         'branch_id',
         'student_id',
         'customer_name',

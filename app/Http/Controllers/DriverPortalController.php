@@ -685,6 +685,9 @@ class DriverPortalController extends Controller
         }
         try {
             $trip = TransportTrip::findOrFail($tripId);
+            if (! $this->driverOwnsTrip($request->user(), $trip)) {
+                return response()->json(['success' => false, 'message' => 'Trip not found'], 404);
+            }
             $trip->update([
                 'current_latitude' => $request->latitude,
                 'current_longitude' => $request->longitude,

@@ -78,7 +78,7 @@ class SmsTemplateController extends Controller
             return;
         }
 
-        $accessible = $this->getAccessibleBranchIds($request);
+        $accessible = $this->permissionScopedBranchIds($request);
         if ($accessible === 'all') {
             $schoolId = $this->getCurrentSchoolId($request);
             if ($schoolId) {

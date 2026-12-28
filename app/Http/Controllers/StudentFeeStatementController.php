@@ -78,6 +78,10 @@ class StudentFeeStatementController extends Controller
             return false;
         }
 
+        if (! $user->hasPermission('fees.view')) {
+            return false;
+        }
+
         $student = $this->resolveStudent($studentUserId);
         if (! $student) {
             return false;
@@ -86,7 +90,7 @@ class StudentFeeStatementController extends Controller
         $branchId = (int) $student->branch_id;
 
         if ($user->isSuperAdmin()) {
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds === 'all') {
                 $schoolId = $this->getCurrentSchoolId($request);
                 if ($schoolId && ! empty($student->school_id)) {

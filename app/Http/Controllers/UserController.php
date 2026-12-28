@@ -109,7 +109,7 @@ class UserController extends Controller
                 return $this->forbiddenResponse('You do not have access to this branch');
             }
 
-            $users = $this->buildUserQuery($request)->latest()->get();
+            $users = \App\Support\ExportSelection::constrain($this->buildUserQuery($request)->latest()->get(), $request);
 
             $exportData = $users->map(function ($user) {
                 return [
@@ -576,6 +576,8 @@ class UserController extends Controller
         // Get ALL available permissions in the system
         $allPermissions = DB::table('permissions')
             ->join('modules', 'permissions.module_id', '=', 'modules.id')
+            // Invoice module is unused in the current school app. Fees and Accounts cover finance.
+            ->whereNotIn('modules.slug', \App\Support\UnusedSchoolModules::SLUGS)
             ->select(
                 'permissions.id',
                 'permissions.name',

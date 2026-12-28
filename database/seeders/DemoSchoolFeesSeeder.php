@@ -10,6 +10,7 @@ use App\Models\FeeType;
 use App\Models\Student;
 use App\Models\Transaction;
 use Database\Seeders\Concerns\ResolvesDemoSchoolContext;
+use Carbon\Carbon;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
@@ -230,7 +231,7 @@ class DemoSchoolFeesSeeder extends Seeder
                         'original_amount' => $original,
                         'paid_amount' => $paid,
                         'balance_amount' => $balance,
-                        'overdue_days' => $dueDate < $today ? (int) now()->diffInDays($dueDate) : 0,
+                        'overdue_days' => $dueDate < $today ? (int) Carbon::parse($dueDate)->startOfDay()->diffInDays(Carbon::parse($today)->startOfDay(), true) : 0,
                         'status' => $status,
                     ]
                 );

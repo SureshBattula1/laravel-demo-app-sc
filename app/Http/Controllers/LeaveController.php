@@ -96,7 +96,7 @@ class LeaveController extends Controller
             }
 
             // Apply branch filtering
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
                     $query->whereIn($type.'_leaves.branch_id', $accessibleBranchIds);
@@ -906,7 +906,7 @@ class LeaveController extends Controller
      */
     private function canAccessLeaveBranch(Request $request, ?int $branchId): bool
     {
-        $accessible = $this->getAccessibleBranchIds($request);
+        $accessible = $this->permissionScopedBranchIds($request);
         if ($accessible === 'all') {
             $schoolId = $this->getCurrentSchoolId($request);
             if (! $schoolId || $branchId === null) {

@@ -50,7 +50,7 @@ class SectionController extends Controller
             }
 
             // 🔥 APPLY BRANCH FILTERING - Restrict to accessible branches
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($user && $user->role === 'SuperAdmin' && !empty($user->company_id) && !$request->filled('branch_id')) {
                 // SuperAdmin company context: filter by company via SQL subquery (fast, avoids big whereIn lists).
                 $query->whereIn('branch_id', function ($q) use ($user) {
@@ -518,7 +518,7 @@ class SectionController extends Controller
             $query = $this->buildSectionQuery($request);
 
             // Get all matching records
-            $sections = $query->get();
+            $sections = \App\Support\ExportSelection::constrain($query->get(), $request);
 
             // Transform data for export
             $exportData = collect($sections)->map(function($section) {
@@ -580,7 +580,7 @@ class SectionController extends Controller
         }
 
         // Apply branch filtering
-        $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+        $accessibleBranchIds = $this->permissionScopedBranchIds($request);
         if ($user && $user->role === 'SuperAdmin' && ! empty($user->company_id) && ! $request->filled('branch_id')) {
             $query->whereIn('branch_id', function ($q) use ($user) {
                 $q->select('branches.id')

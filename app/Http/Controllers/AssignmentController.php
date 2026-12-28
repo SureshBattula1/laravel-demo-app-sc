@@ -209,6 +209,63 @@ class AssignmentController extends Controller
         }
     }
 
+    public function listSubmissions(Request $request, $id)
+    {
+        $assignment = Assignment::findOrFail($id);
+        if (! $this->canViewAssignment($request, $assignment) || $request->user()?->role === 'Student') {
+            return response()->json(['success' => false, 'message' => 'Assignment not found'], 404);
+        }
+
+        $submissions = AssignmentSubmission::with(['student.user:id,first_name,last_name'])
+            ->where('assignment_id', $assignment->id)
+            ->orderByDesc('submitted_at')
+            ->get()
+            ->map(function (AssignmentSubmission $submission) {
+                return [
+                    'id' => $submission->id,
+                    'student_id' => $submission->student_id,
+                    'student_name' => trim(($submission->student?->user?->first_name ?? '').' '.($submission->student?->user?->last_name ?? '')),
+                    'submission_text' => $submission->submission_text,
+                    'submitted_at' => $submission->submitted_at,
+                    'marks_obtained' => $submission->marks_obtained,
+                    'feedback' => $submission->feedback,
+                    'status' => $submission->status,
+                    'graded_at' => $submission->graded_at,
+                ];
+            });
+
+        return response()->json(['success' => true, 'data' => $submissions]);
+    }
+
+    public function gradeSubmission(Request $request, $id, $submissionId)
+    {
+        $assignment = Assignment::findOrFail($id);
+        if (! $this->assignmentEditableByViewer($assignment, $request->user()?->id, $request->user())
+            || ! $this->canManageBranch($request, (int) $assignment->branch_id)) {
+            return response()->json(['success' => false, 'message' => 'Assignment not found'], 404);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'marks_obtained' => 'nullable|numeric|min:0',
+            'feedback' => 'nullable|string|max:2000',
+            'status' => 'nullable|string|max:50',
+        ]);
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'errors' => $validator->errors()], 422);
+        }
+
+        $submission = AssignmentSubmission::where('assignment_id', $assignment->id)->where('id', $submissionId)->firstOrFail();
+        $submission->update([
+            'marks_obtained' => $request->input('marks_obtained', $submission->marks_obtained),
+            'feedback' => $request->input('feedback', $submission->feedback),
+            'status' => $request->input('status', 'Graded'),
+            'graded_at' => now(),
+            'graded_by' => $request->user()->id,
+        ]);
+
+        return response()->json(['success' => true, 'message' => 'Submission graded', 'data' => $submission->fresh()]);
+    }
+
     public function eligibleStudents(Request $request)
     {
         try {

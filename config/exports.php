@@ -1079,6 +1079,18 @@ return [
         'sheet_name' => 'Users',
     ],
 
+    'schools' => [
+        'filename_prefix' => 'schools',
+        'sheet_name' => 'Schools',
+        'columns' => [
+            'name' => ['label' => 'School', 'enabled' => true, 'width' => 28],
+            'code' => ['label' => 'Code', 'enabled' => true, 'width' => 16],
+            'company_name' => ['label' => 'Company', 'enabled' => true, 'width' => 24],
+            'status' => ['label' => 'Status', 'enabled' => true, 'width' => 14],
+            'created_at' => ['label' => 'Created At', 'enabled' => true, 'width' => 20, 'format' => 'datetime'],
+        ],
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Global Export Settings

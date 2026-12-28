@@ -158,7 +158,8 @@ class AttendanceService
         $table = $type === 'student' ? 'student_attendance' : 'teacher_attendance';
 
         $query = DB::table($table)
-            ->whereBetween('date', [$fromDate, $toDate]);
+            ->where('date', '>=', $fromDate)
+            ->where('date', '<=', $toDate);
 
         if (! empty($filters['branch_id'])) {
             $query->where('branch_id', $filters['branch_id']);

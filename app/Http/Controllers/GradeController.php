@@ -32,7 +32,7 @@ class GradeController extends Controller
             return null;
         }
 
-        $accessible = $this->getAccessibleBranchIds($request);
+        $accessible = $this->permissionScopedBranchIds($request);
         if ($accessible === 'all') {
             $schoolId = $this->getCurrentSchoolId($request);
             if (! $schoolId) {
@@ -108,7 +108,7 @@ class GradeController extends Controller
 
     private function resolveRequestedBranchId(Request $request): ?int
     {
-        $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+        $accessibleBranchIds = $this->permissionScopedBranchIds($request);
 
         $requested = $request->query('branch_id') ?? $request->input('branch_id');
         if ($requested !== null && $requested !== '') {
@@ -150,7 +150,7 @@ class GradeController extends Controller
     {
         try {
             $user = $request->user();
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             $branchId = $this->resolveRequestedBranchId($request);
 
             // 🚀 OPTIMIZED: Select only needed columns (+ branch name for UI)
@@ -566,7 +566,7 @@ class GradeController extends Controller
             }
 
             $user = $request->user();
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             $branchId = $this->resolveRequestedBranchId($request);
 
             $query = DB::table('grades')
@@ -591,7 +591,7 @@ class GradeController extends Controller
             }
 
             $this->orderGradeValue($query, 'desc');
-            $grades = $query->orderBy('grades.branch_id', 'asc')->get();
+            $grades = \App\Support\ExportSelection::constrain($query->orderBy('grades.branch_id', 'asc')->get(), $request);
 
             // Transform data for export
             $exportData = collect($grades)->map(function ($grade) {

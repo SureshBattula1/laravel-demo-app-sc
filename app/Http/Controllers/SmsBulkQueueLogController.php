@@ -194,7 +194,7 @@ class SmsBulkQueueLogController extends Controller
             return;
         }
 
-        $accessible = $this->getAccessibleBranchIds($request);
+        $accessible = $this->permissionScopedBranchIds($request);
         if ($accessible === 'all') {
             $schoolId = $this->getCurrentSchoolId($request);
             if ($schoolId) {
@@ -403,5 +403,107 @@ class SmsBulkQueueLogController extends Controller
                 'chunks_dispatched' => $chunkCount,
             ],
         ]);
+    }
+
+    public function dashboardStats(Request $request): JsonResponse
+    {
+        $qb = $request->query('branch_id');
+        if ($qb !== null && $qb !== '' && ! $this->canAccessBranch($request, (int) $qb)) {
+            return response()->json(['success' => false, 'message' => 'Forbidden'], 403);
+        }
+
+        [$from, $to] = $this->dashboardDateRange($request);
+        $queueTable = (new SmsBulkQueue)->getTable();
+        $recipientTable = (new SmsBulkRecipient)->getTable();
+
+        $queueQuery = SmsBulkQueue::query()->from($queueTable);
+        $this->applyAccessibleBranchesToSmsBulkQuery($queueQuery, $request, $queueTable);
+        $this->applyAcademicYearToQueueQuery($queueQuery, $request, $queueTable);
+        if ($from) {
+            $queueQuery->where($queueTable.'.created_at', '>=', $from);
+        }
+        if ($to) {
+            $queueQuery->where($queueTable.'.created_at', '<=', $to);
+        }
+
+        $smsQueued = (clone $queueQuery)
+            ->where(function ($w) use ($queueTable) {
+                $w->whereNull($queueTable.'.channel')->orWhere($queueTable.'.channel', '<>', 'whatsapp');
+            })
+            ->sum('recipient_count');
+        $whatsappQueued = (clone $queueQuery)
+            ->where($queueTable.'.channel', 'whatsapp')
+            ->sum('recipient_count');
+        $accountJobs = (clone $queueQuery)
+            ->whereIn($queueTable.'.status', ['queued', 'processing'])
+            ->count();
+        $completedToday = SmsBulkQueue::query()
+            ->from($queueTable)
+            ->where($queueTable.'.status', 'completed')
+            ->whereDate($queueTable.'.updated_at', now()->toDateString());
+        $this->applyAccessibleBranchesToSmsBulkQuery($completedToday, $request, $queueTable);
+        $this->applyAcademicYearToQueueQuery($completedToday, $request, $queueTable);
+
+        $recent = SmsBulkRecipient::query()
+            ->from($recipientTable)
+            ->join($queueTable, $queueTable.'.id', '=', $recipientTable.'.sms_bulk_queue_id')
+            ->select([
+                $recipientTable.'.id',
+                $recipientTable.'.recipient_name',
+                $recipientTable.'.status',
+                $recipientTable.'.sent_at',
+                $recipientTable.'.provider_meta',
+                $queueTable.'.channel',
+            ]);
+        $this->applyAccessibleBranchesToSmsBulkQuery($recent, $request, $queueTable);
+        if ($from) {
+            $recent->where($recipientTable.'.created_at', '>=', $from);
+        }
+        if ($to) {
+            $recent->where($recipientTable.'.created_at', '<=', $to);
+        }
+
+        $rows = $recent->orderByDesc($recipientTable.'.id')->limit(20)->get()->map(function ($row) {
+            $meta = is_array($row->provider_meta) ? $row->provider_meta : [];
+
+            return [
+                'user' => $row->recipient_name ?: 'Recipient',
+                'phone' => $meta['phone'] ?? $meta['to'] ?? '-',
+                'lastSms' => optional($row->sent_at)->toDateTimeString() ?: '-',
+                'status' => $row->status,
+                'statusClass' => $row->status === SmsBulkRecipient::STATUS_SENT ? 'ok' : ($row->status === SmsBulkRecipient::STATUS_FAILED ? 'fail' : 'pending'),
+                'channel' => $row->channel ?: 'sms',
+            ];
+        });
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'sms_queued' => (int) $smsQueued,
+                'whatsapp_queued' => (int) $whatsappQueued,
+                'account_jobs' => (int) $accountJobs,
+                'completed_today' => (int) $completedToday->count(),
+                'recent_recipients' => $rows,
+            ],
+        ]);
+    }
+
+    /**
+     * @return array{0: ?\Carbon\Carbon, 1: ?\Carbon\Carbon}
+     */
+    protected function dashboardDateRange(Request $request): array
+    {
+        $period = (string) $request->query('period', 'month');
+        $now = now();
+
+        return match ($period) {
+            'today' => [$now->copy()->startOfDay(), $now->copy()->endOfDay()],
+            'week' => [$now->copy()->startOfWeek(), $now->copy()->endOfWeek()],
+            'custom' => [
+                $request->filled('from') ? \Carbon\Carbon::parse($request->query('from'))->startOfDay() : null,
+                $request->filled('to') ? \Carbon\Carbon::parse($request->query('to'))->endOfDay() : null,
+            ],
+            default => [$now->copy()->startOfMonth(), $now->copy()->endOfMonth()],
+        };
     }
 }

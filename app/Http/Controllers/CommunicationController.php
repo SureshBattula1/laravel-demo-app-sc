@@ -33,7 +33,7 @@ class CommunicationController extends Controller
             $user = $request->user();
             $query = Notification::query();
 
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
 
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
@@ -472,7 +472,7 @@ class CommunicationController extends Controller
                 ->where('created_by', $user->id)
                 ->where('metadata->source', 'custom');
 
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
                     $query->whereIn('branch_id', $accessibleBranchIds);
@@ -722,7 +722,7 @@ class CommunicationController extends Controller
             $query = Announcement::query();
 
             // Branch filtering
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
 
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
@@ -967,7 +967,7 @@ class CommunicationController extends Controller
             $query = Circular::query();
 
             // Branch filtering
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
 
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {

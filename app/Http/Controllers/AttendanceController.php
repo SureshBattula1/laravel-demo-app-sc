@@ -76,7 +76,7 @@ class AttendanceController extends Controller
             }
 
             // 🔥 APPLY BRANCH FILTERING
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
                     $query->whereIn($type.'_attendance.branch_id', $accessibleBranchIds);
@@ -108,11 +108,11 @@ class AttendanceController extends Controller
                 $query->whereDate($type.'_attendance.date', $request->date);
             }
 
-            if ($request->has('from_date')) {
+            if ($request->filled('from_date')) {
                 $query->whereDate($type.'_attendance.date', '>=', $request->from_date);
             }
 
-            if ($request->has('to_date')) {
+            if ($request->filled('to_date')) {
                 $query->whereDate($type.'_attendance.date', '<=', $request->to_date);
             }
 
@@ -531,11 +531,11 @@ class AttendanceController extends Controller
             $baseQuery = DB::table('teacher_attendance')
                 ->where('teacher_id', $teacherId);
 
-            if (request()->has('from_date')) {
+            if (request()->filled('from_date')) {
                 $baseQuery->whereDate('date', '>=', request('from_date'));
             }
 
-            if (request()->has('to_date')) {
+            if (request()->filled('to_date')) {
                 $baseQuery->whereDate('date', '<=', request('to_date'));
             }
 
@@ -598,6 +598,7 @@ class AttendanceController extends Controller
                 ->leftJoin('grades', 'students.grade', '=', 'grades.value')
                 ->leftJoin('branches', 'students.branch_id', '=', 'branches.id')
                 ->where('students.user_id', $studentId)
+                ->whereNull('students.deleted_at')
                 ->select(
                     'students.id as student_db_id',
                     'students.user_id',
@@ -620,8 +621,10 @@ class AttendanceController extends Controller
                 ], 404);
             }
 
-            if ($this->studentIsReadingSomeoneElse(request(), $student->user_id)) {
-                return $this->otherStudentHiddenResponse();
+            if ($this->deniesStudentAttendanceRead(request(), $student->user_id)) {
+                return $this->studentIsReadingSomeoneElse(request(), $student->user_id)
+                    ? $this->otherStudentHiddenResponse()
+                    : $this->studentRecordReadDeniedResponse();
             }
 
             // Build base query with filters
@@ -639,11 +642,11 @@ class AttendanceController extends Controller
                 }
             }
 
-            if (request()->has('from_date')) {
+            if (request()->filled('from_date')) {
                 $baseQuery->whereDate('date', '>=', request('from_date'));
             }
 
-            if (request()->has('to_date')) {
+            if (request()->filled('to_date')) {
                 $baseQuery->whereDate('date', '<=', request('to_date'));
             }
 
@@ -712,8 +715,10 @@ class AttendanceController extends Controller
                 ], 404);
             }
 
-            if ($this->studentIsReadingSomeoneElse(request(), $student->user_id)) {
-                return $this->otherStudentHiddenResponse();
+            if ($this->deniesStudentAttendanceRead(request(), $student->user_id)) {
+                return $this->studentIsReadingSomeoneElse(request(), $student->user_id)
+                    ? $this->otherStudentHiddenResponse()
+                    : $this->studentRecordReadDeniedResponse();
             }
 
             $baseQuery = DB::table('student_attendance')->where('student_id', $studentId);
@@ -830,7 +835,7 @@ class AttendanceController extends Controller
             $date = $request->get('date', date('Y-m-d'));
             $branchId = $this->getDefaultBranchId($request) ?? $request->user()?->branch_id;
             if (! $branchId) {
-                $accessible = $this->getAccessibleBranchIds($request);
+                $accessible = $this->permissionScopedBranchIds($request);
                 if (is_array($accessible) && count($accessible) === 1) {
                     $branchId = $accessible[0];
                 }
@@ -1255,7 +1260,8 @@ class AttendanceController extends Controller
             $table = $type.'_attendance';
 
             $query = DB::table($table)
-                ->whereBetween('date', [$request->from_date, $request->to_date])
+                ->where('date', '>=', $request->from_date)
+                ->where('date', '<=', $request->to_date)
                 ->scopedToTenant('branch_id');
 
             if ($request->has('branch_id')) {
@@ -1274,7 +1280,8 @@ class AttendanceController extends Controller
 
             // OPTIMIZED: Calculate summary using SQL aggregation
             $summaryQuery = (clone DB::table($table)
-                ->whereBetween('date', [$request->from_date, $request->to_date])
+                ->where('date', '>=', $request->from_date)
+                ->where('date', '<=', $request->to_date)
                 ->scopedToTenant('branch_id'));
 
             if ($request->has('branch_id')) {
@@ -1334,13 +1341,20 @@ class AttendanceController extends Controller
     public function generateReport($studentId)
     {
         try {
+            if ($this->deniesStudentAttendanceRead(request(), $studentId)) {
+                return $this->studentIsReadingSomeoneElse(request(), $studentId)
+                    ? $this->otherStudentHiddenResponse()
+                    : $this->studentRecordReadDeniedResponse();
+            }
+
             $from_date = request()->get('from_date', date('Y-m-01'));
             $to_date = request()->get('to_date', date('Y-m-d'));
 
             // Get attendance records
             $attendance = DB::table('student_attendance')
                 ->where('student_id', $studentId)
-                ->whereBetween('date', [$from_date, $to_date])
+                ->where('date', '>=', $from_date)
+                ->where('date', '<=', $to_date)
                 ->scopedToTenant('branch_id')
                 ->orderBy('date', 'desc')
                 ->get();
@@ -1348,7 +1362,8 @@ class AttendanceController extends Controller
             // OPTIMIZED: Calculate summary using SQL aggregation
             $summaryQuery = DB::table('student_attendance')
                 ->where('student_id', $studentId)
-                ->whereBetween('date', [$from_date, $to_date])
+                ->where('date', '>=', $from_date)
+                ->where('date', '<=', $to_date)
                 ->scopedToTenant('branch_id')
                 ->select(
                     DB::raw('COUNT(*) as total_days'),
@@ -1397,33 +1412,24 @@ class AttendanceController extends Controller
     public function show($id)
     {
         try {
-            // Get single attendance record by ID
-            $attendance = DB::table('student_attendance')
-                ->join('students', 'student_attendance.student_id', '=', 'students.user_id')
-                ->join('users', 'students.user_id', '=', 'users.id')
-                ->leftJoin('grades', function ($join) {
-                    $join->on('grades.value', '=', 'student_attendance.grade_level');
-                    if (\Illuminate\Support\Facades\Schema::hasColumn('grades', 'branch_id')) {
-                        $join->on('grades.branch_id', '=', 'student_attendance.branch_id');
-                    }
-                })
-                ->where('student_attendance.id', $id)
-                ->select(
-                    'student_attendance.*',
-                    'users.first_name',
-                    'users.last_name',
-                    'users.email',
-                    'students.admission_number',
-                    'student_attendance.grade_level as grade',
-                    'grades.label as grade_label'
-                )
-                ->first();
+            $type = request()->query('type', request()->query('returnTab', 'student'));
+            $attendance = $type === 'teacher'
+                ? $this->findTeacherAttendanceRecord($id)
+                : $this->findStudentAttendanceRecord($id);
+
+            if (! $attendance && $type !== 'teacher') {
+                $attendance = $this->findTeacherAttendanceRecord($id);
+            }
 
             if (! $attendance) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Attendance record not found',
                 ], 404);
+            }
+
+            if (! empty($attendance->branch_id) && ! $this->canAccessBranch(request(), (int) $attendance->branch_id)) {
+                return $this->forbiddenResponse('This permission is disabled for this branch');
             }
 
             return response()->json([
@@ -1441,6 +1447,44 @@ class AttendanceController extends Controller
         }
     }
 
+    private function findStudentAttendanceRecord($id)
+    {
+        return DB::table('student_attendance')
+            ->join('students', 'student_attendance.student_id', '=', 'students.user_id')
+            ->join('users', 'students.user_id', '=', 'users.id')
+            ->leftJoin('grades', function ($join) {
+                $join->on('grades.value', '=', 'student_attendance.grade_level');
+                if (\Illuminate\Support\Facades\Schema::hasColumn('grades', 'branch_id')) {
+                    $join->on('grades.branch_id', '=', 'student_attendance.branch_id');
+                }
+            })
+            ->where('student_attendance.id', $id)
+            ->select(
+                'student_attendance.*',
+                'users.first_name',
+                'users.last_name',
+                'users.email',
+                'students.admission_number',
+                'student_attendance.grade_level as grade',
+                'grades.label as grade_label'
+            )
+            ->first();
+    }
+
+    private function findTeacherAttendanceRecord($id)
+    {
+        return DB::table('teacher_attendance')
+            ->join('users', 'teacher_attendance.teacher_id', '=', 'users.id')
+            ->where('teacher_attendance.id', $id)
+            ->select(
+                'teacher_attendance.*',
+                'users.first_name',
+                'users.last_name',
+                'users.email'
+            )
+            ->first();
+    }
+
     public function update(Request $request, $id)
     {
         try {
@@ -1452,10 +1496,14 @@ class AttendanceController extends Controller
                 'marked_by' => 'nullable|string|max:255',
             ]);
 
-            // Check if attendance record exists
-            $attendance = DB::table('student_attendance')
-                ->where('id', $id)
-                ->first();
+            $type = $request->input('type', $request->query('type', $request->query('returnTab', 'student')));
+            $table = $type === 'teacher' ? 'teacher_attendance' : 'student_attendance';
+            $attendance = DB::table($table)->where('id', $id)->first();
+            if (! $attendance && $type !== 'teacher') {
+                $table = 'teacher_attendance';
+                $type = 'teacher';
+                $attendance = DB::table($table)->where('id', $id)->first();
+            }
 
             if (! $attendance) {
                 return response()->json([
@@ -1464,14 +1512,16 @@ class AttendanceController extends Controller
                 ], 404);
             }
 
-            // Prepare update data
+            if (! empty($attendance->branch_id) && ! $this->canAccessBranch($request, (int) $attendance->branch_id)) {
+                return $this->forbiddenResponse('This permission is disabled for this branch');
+            }
+
             $updateData = [
                 'status' => $validated['status'],
                 'remarks' => $validated['remarks'] ?? null,
                 'updated_at' => now(),
             ];
 
-            // Add optional fields if provided
             if (isset($validated['date'])) {
                 $updateData['date'] = $validated['date'];
             }
@@ -1480,32 +1530,13 @@ class AttendanceController extends Controller
                 $updateData['marked_by'] = $validated['marked_by'];
             }
 
-            // Update the attendance record
-            DB::table('student_attendance')
+            DB::table($table)
                 ->where('id', $id)
                 ->update($updateData);
 
-            // Fetch the updated record with student details
-            $updatedAttendance = DB::table('student_attendance')
-                ->join('students', 'student_attendance.student_id', '=', 'students.user_id')
-                ->join('users', 'students.user_id', '=', 'users.id')
-                ->leftJoin('grades', function ($join) {
-                    $join->on('grades.value', '=', 'student_attendance.grade_level');
-                    if (\Illuminate\Support\Facades\Schema::hasColumn('grades', 'branch_id')) {
-                        $join->on('grades.branch_id', '=', 'student_attendance.branch_id');
-                    }
-                })
-                ->where('student_attendance.id', $id)
-                ->select(
-                    'student_attendance.*',
-                    'users.first_name',
-                    'users.last_name',
-                    'users.email',
-                    'students.admission_number',
-                    'student_attendance.grade_level as grade',
-                    'grades.label as grade_label'
-                )
-                ->first();
+            $updatedAttendance = $type === 'teacher'
+                ? $this->findTeacherAttendanceRecord($id)
+                : $this->findStudentAttendanceRecord($id);
 
             Log::info('Attendance updated successfully', [
                 'id' => $id,
@@ -1573,7 +1604,7 @@ class AttendanceController extends Controller
             $query = $this->buildAttendanceQuery($request, $type);
 
             // Get all matching records (respecting filters but not pagination)
-            $attendanceRecords = $query->get();
+            $attendanceRecords = \App\Support\ExportSelection::constrain($query->get(), $request);
 
             // Export based on format
             return match ($format) {
@@ -1639,7 +1670,7 @@ class AttendanceController extends Controller
         }
 
         // Apply branch filtering
-        $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+        $accessibleBranchIds = $this->permissionScopedBranchIds($request);
         if ($accessibleBranchIds !== 'all') {
             if (! empty($accessibleBranchIds)) {
                 $query->whereIn($type.'_attendance.branch_id', $accessibleBranchIds);
@@ -1657,11 +1688,11 @@ class AttendanceController extends Controller
             $query->whereDate($type.'_attendance.date', $request->date);
         }
 
-        if ($request->has('from_date')) {
+        if ($request->filled('from_date')) {
             $query->whereDate($type.'_attendance.date', '>=', $request->from_date);
         }
 
-        if ($request->has('to_date')) {
+        if ($request->filled('to_date')) {
             $query->whereDate($type.'_attendance.date', '<=', $request->to_date);
         }
 
@@ -1792,7 +1823,8 @@ class AttendanceController extends Controller
     {
         // Base query for student attendance - Similar to main dashboard approach
         $baseQuery = DB::table('student_attendance as sa')
-            ->whereBetween('sa.date', [$fromDate, $toDate]);
+            ->where('sa.date', '>=', $fromDate)
+            ->where('sa.date', '<=', $toDate);
 
         // Academic year scoping (from toolbar dropdown via middleware)
         $academicYearId = $request->attributes->get('academic_year_id');
@@ -1812,7 +1844,7 @@ class AttendanceController extends Controller
         }
 
         // Apply branch filtering
-        $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+        $accessibleBranchIds = $this->permissionScopedBranchIds($request);
         if ($accessibleBranchIds !== 'all') {
             if (! empty($accessibleBranchIds)) {
                 $baseQuery->whereIn('sa.branch_id', $accessibleBranchIds);
@@ -1836,7 +1868,8 @@ class AttendanceController extends Controller
                     $join->on('g.branch_id', '=', 'sa.branch_id');
                 }
             })
-            ->whereBetween('sa.date', [$fromDate, $toDate])
+            ->where('sa.date', '>=', $fromDate)
+            ->where('sa.date', '<=', $toDate)
             ->whereNull('s.deleted_at');
 
         if ($academicYearId) {
@@ -2061,7 +2094,8 @@ class AttendanceController extends Controller
             }
 
             $allAttendanceQuery = DB::table('student_attendance as sa')
-                ->whereBetween('sa.date', [$fromDate, $toDate])
+                ->where('sa.date', '>=', $fromDate)
+            ->where('sa.date', '<=', $toDate)
                 ->whereIn('sa.student_id', $studentIds);
 
             if ($academicYearId) {
@@ -2090,7 +2124,8 @@ class AttendanceController extends Controller
             $filteredAttendanceRecords = $allAttendanceRecords;
             if ($request->filled('status') && $request->status) {
                 $filteredAttendanceQuery = DB::table('student_attendance as sa')
-                    ->whereBetween('sa.date', [$fromDate, $toDate])
+                    ->where('sa.date', '>=', $fromDate)
+            ->where('sa.date', '<=', $toDate)
                     ->whereIn('sa.student_id', $studentIds)
                     ->where('sa.status', $request->status);
 
@@ -2196,7 +2231,8 @@ class AttendanceController extends Controller
     {
         // Base query for teacher attendance - Similar to main dashboard approach
         $baseQuery = DB::table('teacher_attendance as ta')
-            ->whereBetween('ta.date', [$fromDate, $toDate]);
+            ->where('ta.date', '>=', $fromDate)
+            ->where('ta.date', '<=', $toDate);
 
         // Academic year scoping (from toolbar dropdown via middleware)
         $academicYearId = $request->attributes->get('academic_year_id');
@@ -2216,7 +2252,7 @@ class AttendanceController extends Controller
         }
 
         // Apply branch filtering
-        $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+        $accessibleBranchIds = $this->permissionScopedBranchIds($request);
         if ($accessibleBranchIds !== 'all') {
             if (! empty($accessibleBranchIds)) {
                 $baseQuery->whereIn('ta.branch_id', $accessibleBranchIds);
@@ -2235,7 +2271,8 @@ class AttendanceController extends Controller
             ->join('users as u', 'ta.teacher_id', '=', 'u.id')
             ->leftJoin('teachers as t', 'u.id', '=', 't.user_id')
             ->leftJoin('departments as d', 't.department_id', '=', 'd.id')
-            ->whereBetween('ta.date', [$fromDate, $toDate]);
+            ->where('ta.date', '>=', $fromDate)
+            ->where('ta.date', '<=', $toDate);
 
         if ($academicYearId) {
             $breakdownQuery->where('ta.academic_year_id', (int) $academicYearId);
@@ -2341,7 +2378,7 @@ class AttendanceController extends Controller
         // NOTE: branch_id is optional (when omitted, we return teachers across all accessible branches).
         if ($request->get('return_teachers', false)) {
             $requestedBranchId = $request->input('branch_id');
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
 
             // Get ALL teachers for the selected branch(s), then LEFT JOIN/aggregate with attendance
             $teacherListQuery = DB::table('teachers as t')
@@ -2390,7 +2427,8 @@ class AttendanceController extends Controller
 
             // Get ALL attendance records for these teachers in the date range (for stats calculation)
             $allAttendanceQuery = DB::table('teacher_attendance as ta')
-                ->whereBetween('ta.date', [$fromDate, $toDate])
+                ->where('ta.date', '>=', $fromDate)
+                ->where('ta.date', '<=', $toDate)
                 ->whereIn('ta.teacher_id', $allTeachers->pluck('teacher_id')->toArray());
 
             // Apply school filtering
@@ -2533,9 +2571,15 @@ class AttendanceController extends Controller
                 ];
 
             case 'custom':
+                $from = $request->get('from_date', Carbon::today()->toDateString());
+                $to = $request->get('to_date', Carbon::today()->toDateString());
+                if ($from > $to) {
+                    [$from, $to] = [$to, $from];
+                }
+
                 return [
-                    'from' => $request->get('from_date', Carbon::today()->toDateString()),
-                    'to' => $request->get('to_date', Carbon::today()->toDateString()),
+                    'from' => $from,
+                    'to' => $to,
                 ];
 
             default:

@@ -4,6 +4,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\CompanyPortal\CompanyAuthController;
 use App\Http\Controllers\CompanyPortal\CompanyController;
+use App\Http\Controllers\CompanyPortal\PermissionAccessController;
 use App\Http\Controllers\CompanyPortal\SchoolController;
 use App\Http\Controllers\CompanyPortal\CompanyAdminController;
 use App\Http\Controllers\CompanyPortal\ImpersonationController;
@@ -40,10 +41,18 @@ Route::middleware(['auth:sanctum', 'company.auth', 'throttle:120,1'])->group(fun
         Route::delete('/{id}', [CompanyController::class, 'destroy']);
     });
     
+    Route::get('/modules', [SchoolController::class, 'moduleCatalog']);
+    Route::get('/branch-permissions', [PermissionAccessController::class, 'index']);
+    Route::get('/schools/{schoolId}/branches/{branchId}/permissions', [PermissionAccessController::class, 'show']);
+    Route::put('/schools/{schoolId}/branches/{branchId}/permissions', [PermissionAccessController::class, 'update']);
+
     // Education management system routes
     Route::prefix('schools')->group(function () {
         Route::get('/', [SchoolController::class, 'index']);
+        Route::get('/export', [SchoolController::class, 'export']);
         Route::post('/', [SchoolController::class, 'store']);
+        Route::get('/{schoolId}/branches/{branchId}/features', [SchoolController::class, 'getBranchFeatures']);
+        Route::put('/{schoolId}/branches/{branchId}/features', [SchoolController::class, 'updateBranchFeatures']);
         Route::get('/{id}', [SchoolController::class, 'show']);
         Route::put('/{id}', [SchoolController::class, 'update']);
         Route::delete('/{id}', [SchoolController::class, 'destroy']);
@@ -63,8 +72,8 @@ Route::middleware(['auth:sanctum', 'company.auth', 'throttle:120,1'])->group(fun
     
     // Virtual onboarding / Impersonation routes
     Route::prefix('impersonate')->group(function () {
-        Route::post('/{userId}', [ImpersonationController::class, 'startImpersonation']);
         Route::post('/stop', [ImpersonationController::class, 'stopImpersonation']);
+        Route::post('/{userId}', [ImpersonationController::class, 'startImpersonation']);
         Route::get('/sessions/active', [ImpersonationController::class, 'getActiveSessions']);
         Route::get('/sessions/history', [ImpersonationController::class, 'getSessionHistory']);
         Route::post('/log-action', [ImpersonationController::class, 'logAction']);

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -47,6 +48,13 @@ class FeeDue extends Model
     protected $keyType = 'string';
 
     public $incrementing = false;
+
+    protected $appends = ['student_user_id', 'aging_bucket'];
+
+    public function getStudentUserIdAttribute(): ?int
+    {
+        return $this->student?->user_id ? (int) $this->student->user_id : null;
+    }
 
     protected static function boot()
     {
@@ -123,18 +131,37 @@ class FeeDue extends Model
     }
 
     /**
+     * Days past due, always zero or positive.
+     */
+    public function resolvedOverdueDays(): int
+    {
+        if ($this->due_date) {
+            $due = Carbon::parse($this->due_date)->startOfDay();
+            $today = now()->startOfDay();
+            if ($due->greaterThanOrEqualTo($today)) {
+                return 0;
+            }
+
+            return (int) $due->diffInDays($today, true);
+        }
+
+        return max(0, abs((int) $this->overdue_days));
+    }
+
+    /**
      * Calculate aging bucket
      */
     public function getAgingBucketAttribute(): string
     {
-        if ($this->overdue_days <= 30) {
+        $days = $this->resolvedOverdueDays();
+        if ($days <= 30) {
             return '0-30';
-        } elseif ($this->overdue_days <= 60) {
+        } elseif ($days <= 60) {
             return '31-60';
-        } elseif ($this->overdue_days <= 90) {
+        } elseif ($days <= 90) {
             return '61-90';
-        } else {
-            return '90+';
         }
+
+        return '90+';
     }
 }

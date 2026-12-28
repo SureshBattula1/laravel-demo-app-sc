@@ -32,7 +32,7 @@ class HolidayController extends Controller
             $academicYearId = $this->academicYearContext->id(false);
 
             // Restrict to company holidays only: holidays in user's accessible branches (no National/State or branch-null)
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (empty($accessibleBranchIds)) {
                     $query->whereRaw('1 = 0'); // no branches = no holidays
@@ -54,14 +54,19 @@ class HolidayController extends Controller
                 $query->where('is_active', $request->boolean('is_active'));
             }
 
-            if ($request->has('from_date') && $request->has('to_date')) {
-                $query->inDateRange($request->from_date, $request->to_date);
+            if ($request->filled('from_date') || $request->filled('to_date')) {
+                $query->inDateRange(
+                    $request->input('from_date', '1000-01-01'),
+                    $request->input('to_date', '9999-12-31')
+                );
             }
 
             if ($request->has('month')) {
                 $month = $request->month;
-                $query->whereRaw('MONTH(start_date) = ?', [$month])
-                    ->orWhereRaw('MONTH(end_date) = ?', [$month]);
+                $query->where(function ($q) use ($month) {
+                    $q->whereRaw('MONTH(start_date) = ?', [$month])
+                        ->orWhereRaw('MONTH(end_date) = ?', [$month]);
+                });
             }
 
             // OPTIMIZED Search filter - prefix search for better index usage
@@ -125,7 +130,7 @@ class HolidayController extends Controller
                 'description' => 'nullable|string',
                 'start_date' => 'required|date',
                 'end_date' => 'required|date|after_or_equal:start_date',
-                'type' => 'required|in:National,State,School,Optional,Restricted',
+                'type' => 'required|in:National,State,School,Optional,Restricted,Event',
                 'color' => 'nullable|string|max:20',
                 'branch_id' => 'nullable|exists:branches,id',
                 'academic_year_id' => 'nullable|exists:academic_years,id',
@@ -236,6 +241,13 @@ class HolidayController extends Controller
             $user = Auth::user();
             $holiday = Holiday::findOrFail($id);
 
+            if ($holiday->branch_id && ! $this->canAccessBranch($request, (int) $holiday->branch_id)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'This permission is disabled for this branch',
+                ], 403);
+            }
+
             // Check permissions
             if ($user->role === 'BranchAdmin' && $holiday->branch_id !== $user->branch_id) {
                 return response()->json([
@@ -255,7 +267,7 @@ class HolidayController extends Controller
                 'title' => 'sometimes|string|max:255',
                 'start_date' => 'sometimes|date',
                 'end_date' => 'sometimes|date|after_or_equal:start_date',
-                'type' => 'sometimes|in:National,State,School,Optional,Restricted',
+                'type' => 'sometimes|in:National,State,School,Optional,Restricted,Event',
                 'academic_year_id' => 'nullable|exists:academic_years,id',
                 'is_active' => 'sometimes|boolean',
             ]);
@@ -332,6 +344,12 @@ class HolidayController extends Controller
             }
 
             $holiday = Holiday::findOrFail($id);
+            if ($holiday->branch_id && ! $this->canAccessBranch(request(), (int) $holiday->branch_id)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'This permission is disabled for this branch',
+                ], 403);
+            }
             $holiday->delete();
 
             return response()->json([
@@ -413,14 +431,14 @@ class HolidayController extends Controller
      */
     private function applyHolidayBranchScope($query, Request $request): void
     {
-        $branchIds = $this->getAccessibleBranchIds($request);
+        $branchIds = $this->permissionScopedBranchIds($request);
         if ($branchIds === 'all') {
             return;
         }
 
         $user = $request->user();
         if (empty($branchIds) && $user && $user->role === 'Parent') {
-            $branchIds = DB::table('users')
+            $branchIds = DB::table('students')
                 ->where('parent_id', $user->id)
                 ->whereNotNull('branch_id')
                 ->distinct()
@@ -460,6 +478,7 @@ class HolidayController extends Controller
             'School' => '#3498DB',
             'Optional' => '#9B59B6',
             'Restricted' => '#95A5A6',
+            'Event' => '#16A085',
             default => '#3498DB'
         };
     }
@@ -489,7 +508,7 @@ class HolidayController extends Controller
             $query = $this->buildHolidayQuery($request);
 
             // Get all matching records
-            $holidays = $query->get();
+            $holidays = \App\Support\ExportSelection::constrain($query->get(), $request);
 
             // Transform data for export
             $exportData = collect($holidays)->map(function ($holiday) {
@@ -548,7 +567,7 @@ class HolidayController extends Controller
         $academicYearId = $this->academicYearContext->id(false);
 
         // Restrict to company holidays only (branches accessible to user)
-        $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+        $accessibleBranchIds = $this->permissionScopedBranchIds($request);
         if ($accessibleBranchIds !== 'all') {
             if (empty($accessibleBranchIds)) {
                 $query->whereRaw('1 = 0');
@@ -571,16 +590,21 @@ class HolidayController extends Controller
             $query->where('is_active', $request->boolean('is_active'));
         }
 
-        // Filter by date range
-        if ($request->has('from_date') && $request->has('to_date')) {
-            $query->inDateRange($request->from_date, $request->to_date);
+        // Inclusive start-to-end date range
+        if ($request->filled('from_date') || $request->filled('to_date')) {
+            $query->inDateRange(
+                $request->input('from_date', '1000-01-01'),
+                $request->input('to_date', '9999-12-31')
+            );
         }
 
         // Filter by month
         if ($request->has('month') && $request->month !== '') {
             $month = $request->month;
-            $query->whereRaw('MONTH(start_date) = ?', [$month])
-                ->orWhereRaw('MONTH(end_date) = ?', [$month]);
+            $query->where(function ($q) use ($month) {
+                $q->whereRaw('MONTH(start_date) = ?', [$month])
+                    ->orWhereRaw('MONTH(end_date) = ?', [$month]);
+            });
         }
 
         // OPTIMIZED Global search - prefix search for better index usage

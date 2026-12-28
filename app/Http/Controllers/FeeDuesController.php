@@ -6,6 +6,7 @@ use App\Http\Traits\PaginatesAndSorts;
 use App\Models\FeeDue;
 use App\Models\Student;
 use App\Services\FeeDuesService;
+use App\Support\GenericListExport;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -31,7 +32,7 @@ class FeeDuesController extends Controller
             $query = FeeDue::with(['student.user', 'feeStructure']);
 
             // Branch filtering
-            $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+            $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             if ($accessibleBranchIds !== 'all') {
                 if (! empty($accessibleBranchIds)) {
                     $query->whereHas('student', function ($q) use ($accessibleBranchIds) {
@@ -110,7 +111,7 @@ class FeeDuesController extends Controller
     public function getStudentDues($studentId)
     {
         try {
-            $student = Student::where('user_id', $studentId)->orWhere('id', $studentId)->first();
+            $student = $this->findStudentForFeeRead($studentId);
 
             if (! $student) {
                 return response()->json([
@@ -147,13 +148,17 @@ class FeeDuesController extends Controller
     public function getDuesByFeeType($studentId)
     {
         try {
-            $student = Student::where('user_id', $studentId)->orWhere('id', $studentId)->first();
+            $student = $this->findStudentForFeeRead($studentId);
 
             if (! $student) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Student not found',
                 ], 404);
+            }
+
+            if ($this->deniesStudentFeeRead(request(), $student)) {
+                return $this->studentFeeReadDeniedResponse();
             }
 
             $result = $this->duesService->getStudentDues($student->user_id);
@@ -359,6 +364,12 @@ class FeeDuesController extends Controller
             }
 
             $due = FeeDue::with('student')->findOrFail($id);
+            if (! $due->student || ! $this->canAccessBranch($request, (int) $due->student->branch_id)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'You do not have access to this campus',
+                ], 403);
+            }
             $amount = (float) $request->amount;
             $dueDate = $request->due_date ? Carbon::parse($request->due_date)->toDateString() : $due->due_date;
             $paid = (float) $due->paid_amount;
@@ -409,14 +420,63 @@ class FeeDuesController extends Controller
     public function exportReport(Request $request)
     {
         try {
-            $report = $this->duesService->generateDuesReport($request->all());
+            $filters = $request->all();
+            $enabledBranchIds = $this->enabledBranchIdsForPermission($request, 'fees.report');
+            if (empty($filters['branch_id'])) {
+                $filters['branch_ids'] = $enabledBranchIds;
+            } else {
+                $requestedBranchId = (string) $filters['branch_id'];
+                $enabled = array_map('strval', $enabledBranchIds);
+                if (! in_array($requestedBranchId, $enabled, true)) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'You do not have access to this campus',
+                    ], 403);
+                }
+            }
+            if (empty($filters['academic_year_id']) && empty($filters['academic_year'])) {
+                $yearId = $request->attributes->get('academic_year_id');
+                if ($yearId) {
+                    $filters['academic_year_id'] = $yearId;
+                }
+            }
+            $report = $this->duesService->generateDuesReport($filters);
+            $rows = collect($report['dues'] ?? [])->map(function ($due) {
+                return [
+                    'id' => $due->id,
+                    'student' => trim(($due->student?->user?->first_name ?? '').' '.($due->student?->user?->last_name ?? '')),
+                    'branch' => $due->student?->branch?->name,
+                    'grade' => $due->current_grade,
+                    'section' => $due->student?->section,
+                    'fee_type' => $due->fee_type,
+                    'academic_year' => $due->academic_year,
+                    'original_amount' => $due->original_amount,
+                    'paid_amount' => $due->paid_amount,
+                    'balance_amount' => $due->balance_amount,
+                    'status' => $due->status,
+                    'due_date' => optional($due->due_date)->format('Y-m-d') ?? $due->due_date,
+                ];
+            });
 
-            // TODO: Implement export to Excel/PDF/CSV
-            return response()->json([
-                'success' => true,
-                'message' => 'Export functionality will be implemented',
-                'data' => $report,
-            ]);
+            return GenericListExport::download(
+                $rows,
+                $request,
+                'fee-dues',
+                [
+                    'student' => 'Student',
+                    'branch' => 'Branch',
+                    'grade' => 'Grade',
+                    'section' => 'Section',
+                    'fee_type' => 'Fee type',
+                    'academic_year' => 'Academic year',
+                    'original_amount' => 'Original amount',
+                    'paid_amount' => 'Paid amount',
+                    'balance_amount' => 'Balance',
+                    'status' => 'Status',
+                    'due_date' => 'Due date',
+                ],
+                'Fee Dues Report'
+            );
 
         } catch (\Exception $e) {
             Log::error('Error exporting dues report', ['error' => $e->getMessage()]);

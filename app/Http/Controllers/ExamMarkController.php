@@ -49,7 +49,7 @@ class ExamMarkController extends Controller
         if (!$exam) {
             return false;
         }
-        $accessibleBranchIds = $this->getAccessibleBranchIds($request);
+        $accessibleBranchIds = $this->permissionScopedBranchIds($request);
         if ($accessibleBranchIds === 'all') {
             $schoolId = $this->getCurrentSchoolId($request);
             return $schoolId ? ((int) $exam->school_id === (int) $schoolId) : true;
@@ -133,8 +133,10 @@ class ExamMarkController extends Controller
             if (!$student) {
                 return response()->json(['success' => true, 'data' => []]);
             }
-            if ($this->studentIsReadingSomeoneElse(request(), $student->user_id)) {
-                return $this->otherStudentHiddenResponse();
+            if ($this->deniesStudentExamRead(request(), $student->user_id)) {
+                return $this->studentIsReadingSomeoneElse(request(), $student->user_id)
+                    ? $this->otherStudentHiddenResponse()
+                    : $this->studentRecordReadDeniedResponse();
             }
 
             // Only show marks for exams in the same branch as the student (company/school scoping)
@@ -215,8 +217,10 @@ class ExamMarkController extends Controller
             if (!$student) {
                 return response()->json(['success' => false, 'message' => 'Student not found'], 404);
             }
-            if ($this->studentIsReadingSomeoneElse(request(), $student->user_id)) {
-                return $this->otherStudentHiddenResponse();
+            if ($this->deniesStudentExamRead(request(), $student->user_id)) {
+                return $this->studentIsReadingSomeoneElse(request(), $student->user_id)
+                    ? $this->otherStudentHiddenResponse()
+                    : $this->studentRecordReadDeniedResponse();
             }
 
             $overallSummary = $this->summarizeStudentExamMarks(
