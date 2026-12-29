@@ -758,7 +758,12 @@ class FeeController extends Controller
     public function indexPayments(Request $request)
     {
         try {
-            $query = FeePayment::with(['feeStructure.branch', 'student', 'creator']);
+            $query = FeePayment::with([
+                'feeStructure:id,fee_type,grade,academic_year,branch_id,amount',
+                'feeStructure.branch:id,name',
+                'student:id,first_name,last_name,email,phone',
+                'creator:id,first_name,last_name',
+            ]);
 
             // 🔥 APPLY SCHOOL FILTERING - School-level isolation
             $schoolId = $this->getCurrentSchoolId($request);

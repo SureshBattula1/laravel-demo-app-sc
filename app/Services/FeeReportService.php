@@ -18,13 +18,11 @@ class FeeReportService
      */
     public function duesReport($filters = []): array
     {
-        $query = FeeDue::with(['student.user', 'feeStructure']);
+        $query = FeeDue::with($this->dueReportRelations());
         $this->applyDueFilters($query, $filters, true);
 
         $dues = $query->get();
-
-        // Group by fee_type
-        $grouped = $dues->groupBy('fee_type');
+        $grouped = $this->summarizeDueGroups($dues);
 
         return [
             'data' => $dues,
@@ -43,7 +41,7 @@ class FeeReportService
     public function promotionDuesReport($filters = []): array
     {
         $query = FeeDue::where('status', 'CarriedForward')
-            ->with(['student.user', 'feeStructure']);
+            ->with($this->dueReportRelations());
 
         $this->applyStudentCampusFilter($query, $filters);
 
@@ -68,7 +66,6 @@ class FeeReportService
                 'count' => $group->count(),
                 'total_balance' => $group->sum('balance_amount'),
                 'total_original' => $group->sum('original_amount'),
-                'fees' => $group
             ];
         });
 
@@ -89,7 +86,7 @@ class FeeReportService
     public function collectionReport($filters = []): array
     {
         $query = FeePayment::whereIn('payment_status', ['Completed', 'Partial'])
-            ->with(['feeStructure', 'student']);
+            ->with($this->collectionReportRelations());
 
         \App\Support\InclusiveDateRange::apply(
             $query,
@@ -122,7 +119,6 @@ class FeeReportService
             return [
                 'count' => $group->count(),
                 'total_collected' => $group->sum('amount_paid'),
-                'payments' => $group
             ];
         });
 
@@ -148,7 +144,7 @@ class FeeReportService
                   $q2->where('status', 'Pending')
                      ->where('due_date', '<', now());
               });
-        })->with(['student.user', 'feeStructure']);
+        })->with($this->dueReportRelations());
 
         $this->applyDueFilters($query, $filters);
 
@@ -173,7 +169,6 @@ class FeeReportService
             return [
                 'count' => $group->count(),
                 'total_balance' => $group->sum('balance_amount'),
-                'fees' => $group
             ];
         });
 
@@ -241,7 +236,7 @@ class FeeReportService
      */
     public function gradeWiseDuesReport($filters = []): array
     {
-        $query = FeeDue::with(['student.user', 'feeStructure']);
+        $query = FeeDue::with($this->dueReportRelations());
 
         // Apply filters
         $this->applyStudentCampusFilter($query, $filters);
@@ -280,7 +275,7 @@ class FeeReportService
     public function agingAnalysis($filters = []): array
     {
         $query = FeeDue::where('status', '!=', 'Paid')
-            ->with(['student.user', 'feeStructure']);
+            ->with($this->dueReportRelations());
 
         $this->applyDueFilters($query, $filters);
 
@@ -322,7 +317,7 @@ class FeeReportService
      */
     public function feeTypeSummaryReport($filters = []): array
     {
-        $query = FeeDue::with(['student.user']);
+        $query = FeeDue::with($this->dueReportRelations());
 
         // Apply filters
         $this->applyStudentCampusFilter($query, $filters);
@@ -353,6 +348,39 @@ class FeeReportService
                 'fee_types_count' => $summary->count()
             ]
         ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function dueReportRelations(): array
+    {
+        return [
+            'student:id,user_id,branch_id,grade,section,admission_number,roll_number',
+            'student.user:id,first_name,last_name',
+            'feeStructure:id,fee_type,grade,academic_year',
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function collectionReportRelations(): array
+    {
+        return [
+            'feeStructure:id,fee_type,grade,academic_year,branch_id',
+            'student:id,first_name,last_name',
+        ];
+    }
+
+    private function summarizeDueGroups($dues)
+    {
+        return $dues->groupBy('fee_type')->map(function ($group) {
+            return [
+                'count' => $group->count(),
+                'total_balance' => $group->sum('balance_amount'),
+            ];
+        });
     }
 
     private function applyStudentCampusFilter($query, array $filters): void

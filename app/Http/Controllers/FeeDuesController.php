@@ -29,7 +29,11 @@ class FeeDuesController extends Controller
     public function index(Request $request)
     {
         try {
-            $query = FeeDue::with(['student.user', 'feeStructure']);
+            $query = FeeDue::with([
+                'student:id,user_id,branch_id,grade,section,admission_number,roll_number',
+                'student.user:id,first_name,last_name',
+                'feeStructure:id,fee_type,grade,academic_year',
+            ]);
 
             // Branch filtering
             $accessibleBranchIds = $this->permissionScopedBranchIds($request);
