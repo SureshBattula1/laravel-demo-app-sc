@@ -4,7 +4,7 @@ env:
   variables:
     AWS_DEFAULT_REGION: ap-southeast-2
     INSTANCE_ID: i-067031ceeef50090b
-    ARTIFACT_BUCKET: codepipeline-ap-southeast-2-de4b5601e9b8-4357-8e40-0d7ec39f26da
+    ARTIFACT_BUCKET: bigbridz-edu-backend-deploy-678716369596-ap-southeast-2
     APP_DIR: /var/www/bigbridz-edu-api/laravel-demo-app-sc
 
 phases:
@@ -14,7 +14,7 @@ phases:
       - test -f artisan
       - test -f scripts/deploy-production.sh
       - zip -qr /tmp/backend-src.zip . -x ".git/*" "vendor/*" "storage/logs/*"
-      - KEY="edu-backend/${CODEBUILD_RESOLVED_SOURCE_VERSION:-manual}.zip"
+      - KEY="edu-backend/${CODEBUILD_BUILD_ID##*:}.zip"
       - aws s3 cp /tmp/backend-src.zip "s3://${ARTIFACT_BUCKET}/${KEY}" --only-show-errors
       - URL=$(aws s3 presign "s3://${ARTIFACT_BUCKET}/${KEY}" --expires-in 900)
       - echo "Deploying to ${INSTANCE_ID} through SSM"
