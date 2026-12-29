@@ -3,6 +3,13 @@ set -euo pipefail
 
 APP_DIR="${APP_DIR:-/var/www/bigbridz-edu-api/laravel-demo-app-sc}"
 CONTAINER="${CONTAINER:-bigbridz-edu-api}"
+APP_USER="${APP_USER:-ubuntu}"
+APP_GROUP="${APP_GROUP:-www-data}"
+
+# SSM RunShellScript runs as root with HOME unset; Composer requires HOME.
+export HOME="${HOME:-/root}"
+export COMPOSER_HOME="${COMPOSER_HOME:-${HOME}/.composer}"
+export COMPOSER_ALLOW_SUPERUSER=1
 
 cd "${APP_DIR}"
 
@@ -13,6 +20,12 @@ fi
 
 if ! grep -q '^CORS_ALLOWED_ORIGINS=' .env; then
   echo 'CORS_ALLOWED_ORIGINS=https://edu.bigbridz.com' >> .env
+fi
+
+if [ "$(id -u)" -eq 0 ]; then
+  chown -R "${APP_USER}:${APP_GROUP}" "${APP_DIR}"
+  chown "${APP_USER}:${APP_GROUP}" "${APP_DIR}/.env"
+  chmod 640 "${APP_DIR}/.env"
 fi
 
 composer install --no-dev --optimize-autoloader --no-interaction --ignore-platform-req=php
