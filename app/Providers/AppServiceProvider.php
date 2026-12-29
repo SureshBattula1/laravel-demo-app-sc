@@ -17,6 +17,7 @@ class AppServiceProvider extends ServiceProvider
         // One tenant resolution per request (memoizes accessible branches/school).
         $this->app->scoped(TenantContext::class);
         $this->app->scoped(\App\Services\SystemAuditLogger::class);
+        $this->app->scoped(\App\Services\BranchFeatureService::class);
     }
 
     /**

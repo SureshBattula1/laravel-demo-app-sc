@@ -15,6 +15,33 @@ class BranchFeatureService
 {
     public const ALWAYS_ON = ['dashboard', 'profile'];
 
+    /** @var Collection<int, Module>|null */
+    private ?Collection $catalogCache = null;
+
+    /** @var Collection<int, Permission>|null */
+    private ?Collection $permissionCatalogCache = null;
+
+    /** @var array<string, true>|null */
+    private ?array $permissionSlugSet = null;
+
+    /** @var array<int, Branch|null> */
+    private array $branchCache = [];
+
+    /** @var array<int, list<int>> */
+    private array $branchIdsCache = [];
+
+    /** @var array<int, bool> */
+    private array $crossBranchCache = [];
+
+    /** @var array<string, array<string, bool>> */
+    private array $permissionMapCache = [];
+
+    /** @var array<string, array<string, bool>> */
+    private array $allowedPermissionMapCache = [];
+
+    /** @var array<string, array<string, bool>> */
+    private array $moduleMapCache = [];
+
     /**
      * Permission modules that Company Portal can toggle.
      *
@@ -22,7 +49,11 @@ class BranchFeatureService
      */
     public function catalog(): Collection
     {
-        return Module::query()
+        if ($this->catalogCache !== null) {
+            return $this->catalogCache;
+        }
+
+        $this->catalogCache = Module::query()
             ->active()
             ->ordered()
             ->get()
@@ -30,6 +61,8 @@ class BranchFeatureService
             // Invoice module is unused in the current school app. Fees and Accounts cover finance.
             ->filter(fn (Module $module) => ! UnusedSchoolModules::contains($module->slug))
             ->values();
+
+        return $this->catalogCache;
     }
 
     /**
@@ -100,14 +133,20 @@ class BranchFeatureService
      */
     public function permissionCatalog(): Collection
     {
+        if ($this->permissionCatalogCache !== null) {
+            return $this->permissionCatalogCache;
+        }
+
         $moduleIds = $this->catalog()->pluck('id');
 
-        return Permission::query()
+        $this->permissionCatalogCache = Permission::query()
             ->with('module')
             ->whereIn('module_id', $moduleIds)
             ->orderBy('module_id')
             ->orderBy('slug')
             ->get();
+
+        return $this->permissionCatalogCache;
     }
 
     /**
@@ -268,10 +307,17 @@ class BranchFeatureService
      */
     public function permissionEnabledMap(?Branch $branch): array
     {
+        $cacheKey = 'b'.($branch?->id ?? 0);
+        if (isset($this->permissionMapCache[$cacheKey])) {
+            return $this->permissionMapCache[$cacheKey];
+        }
+
         $map = [];
         foreach ($this->permissionCatalog() as $permission) {
             $map[$permission->slug] = $this->isPermissionEnabled($branch, $permission->slug);
         }
+
+        $this->permissionMapCache[$cacheKey] = $map;
 
         return $map;
     }
@@ -301,10 +347,17 @@ class BranchFeatureService
      */
     public function enabledMap(?Branch $branch): array
     {
+        $cacheKey = 'b'.($branch?->id ?? 0);
+        if (isset($this->moduleMapCache[$cacheKey])) {
+            return $this->moduleMapCache[$cacheKey];
+        }
+
         $map = [];
         foreach ($this->catalog() as $module) {
             $map[$module->slug] = $this->isEnabled($branch, $module->slug);
         }
+
+        $this->moduleMapCache[$cacheKey] = $map;
 
         return $map;
     }
@@ -318,14 +371,14 @@ class BranchFeatureService
     {
         $branchId = $this->resolvePermissionBranchId($user, $requestedBranchId);
         if ($branchId) {
-            return $this->enabledMap(Branch::query()->find($branchId));
+            return $this->enabledMap($this->branchById($branchId));
         }
 
         if ($user->role === 'SuperAdmin' || $this->userHasCrossBranchAccess($user)) {
             return $this->unionEnabledMap($this->branchIdsForUser($user));
         }
 
-        return $this->enabledMap($user->branch_id ? Branch::query()->find($user->branch_id) : null);
+        return $this->enabledMap($user->branch_id ? $this->branchById((int) $user->branch_id) : null);
     }
 
     public function isModuleEnabledForUser(User $user, string $moduleSlug, mixed $requestedBranchId = null): bool
@@ -346,25 +399,9 @@ class BranchFeatureService
             return true;
         }
 
-        $branchId = $this->resolvePermissionBranchId($user, $requestedBranchId);
-        if ($branchId) {
-            return $this->campusAllowsPermission(Branch::query()->find($branchId), $permissionSlug);
-        }
+        $map = $this->permissionEnabledMapForUser($user, $requestedBranchId);
 
-        if ($user->role === 'SuperAdmin' || $this->userHasCrossBranchAccess($user)) {
-            foreach ($this->branchIdsForUser($user) as $id) {
-                if ($this->campusAllowsPermission(Branch::query()->find($id), $permissionSlug)) {
-                    return true;
-                }
-            }
-
-            return $this->branchIdsForUser($user) === [];
-        }
-
-        return $this->campusAllowsPermission(
-            $user->branch_id ? Branch::query()->find($user->branch_id) : null,
-            $permissionSlug
-        );
+        return $map[$permissionSlug] ?? true;
     }
 
     public function isPermissionEnabledForRequest(Request $request, string $permissionSlug): bool
@@ -381,12 +418,12 @@ class BranchFeatureService
 
         $branchId = $this->resolveOperatingBranchId($request, $user);
         if ($branchId) {
-            return $this->campusAllowsPermission(Branch::query()->find($branchId), $permissionSlug);
+            return $this->campusAllowsPermission($this->branchById($branchId), $permissionSlug);
         }
 
         if ($user->role === 'SuperAdmin' || $this->userHasCrossBranchAccess($user)) {
             foreach ($this->branchIdsForUser($user) as $id) {
-                if ($this->campusAllowsPermission(Branch::query()->find($id), $permissionSlug)) {
+                if ($this->campusAllowsPermission($this->branchById($id), $permissionSlug)) {
                     return true;
                 }
             }
@@ -395,7 +432,7 @@ class BranchFeatureService
         }
 
         return $this->campusAllowsPermission(
-            $user->branch_id ? Branch::query()->find($user->branch_id) : null,
+            $user->branch_id ? $this->branchById((int) $user->branch_id) : null,
             $permissionSlug
         );
     }
@@ -405,12 +442,18 @@ class BranchFeatureService
      */
     public function permissionEnabledMapForUser(User $user, mixed $requestedBranchId = null): array
     {
-        $map = [];
-        foreach ($this->permissionCatalog() as $permission) {
-            $map[$permission->slug] = $this->isPermissionEnabledForUser($user, $permission->slug, $requestedBranchId);
+        $branchId = $this->resolvePermissionBranchId($user, $requestedBranchId);
+        if ($branchId) {
+            return $this->campusAllowedPermissionMap($this->branchById($branchId));
         }
 
-        return $map;
+        if ($user->role === 'SuperAdmin' || $this->userHasCrossBranchAccess($user)) {
+            return $this->unionAllowedPermissionMap($this->branchIdsForUser($user));
+        }
+
+        return $this->campusAllowedPermissionMap(
+            $user->branch_id ? $this->branchById((int) $user->branch_id) : null
+        );
     }
 
     public function isModuleEnabledForRequest(Request $request, string $moduleSlug): bool
@@ -426,12 +469,12 @@ class BranchFeatureService
 
         $branchId = $this->resolveOperatingBranchId($request, $user);
         if ($branchId) {
-            return $this->isEnabled(Branch::query()->find($branchId), $moduleSlug);
+            return $this->isEnabled($this->branchById($branchId), $moduleSlug);
         }
 
         if ($user->role === 'SuperAdmin' || $this->userHasCrossBranchAccess($user)) {
             foreach ($this->branchIdsForUser($user) as $id) {
-                if ($this->isEnabled(Branch::query()->find($id), $moduleSlug)) {
+                if ($this->isEnabled($this->branchById($id), $moduleSlug)) {
                     return true;
                 }
             }
@@ -440,7 +483,7 @@ class BranchFeatureService
         }
 
         return $this->isEnabled(
-            $user->branch_id ? Branch::query()->find($user->branch_id) : null,
+            $user->branch_id ? $this->branchById((int) $user->branch_id) : null,
             $moduleSlug
         );
     }
@@ -451,17 +494,30 @@ class BranchFeatureService
      */
     public function filterPermissionSlugs(User $user, mixed $branchId, array $slugs): array
     {
-        return array_values(array_filter($slugs, function (string $slug) use ($user, $branchId) {
-            return $this->isPermissionEnabledForUser($user, $slug, $branchId);
+        $map = $this->permissionEnabledMapForUser($user, $branchId);
+
+        return array_values(array_filter($slugs, function (string $slug) use ($map) {
+            $moduleSlug = $this->moduleSlugFromPermission($slug);
+            if ($this->isAlwaysOn($moduleSlug)) {
+                return true;
+            }
+
+            return $map[$slug] ?? true;
         }));
     }
 
     public function filterPermissionCollection(User $user, mixed $branchId, Collection $permissions): Collection
     {
-        return $permissions->filter(function ($permission) use ($user, $branchId) {
-            $slug = is_array($permission) ? ($permission['slug'] ?? '') : ($permission->slug ?? '');
+        $map = $this->permissionEnabledMapForUser($user, $branchId);
 
-            return $this->isPermissionEnabledForUser($user, (string) $slug, $branchId);
+        return $permissions->filter(function ($permission) use ($map) {
+            $slug = is_array($permission) ? ($permission['slug'] ?? '') : ($permission->slug ?? '');
+            $moduleSlug = $this->moduleSlugFromPermission((string) $slug);
+            if ($this->isAlwaysOn($moduleSlug)) {
+                return true;
+            }
+
+            return $map[$slug] ?? true;
         })->values();
     }
 
@@ -491,6 +547,7 @@ class BranchFeatureService
         $settings['features'] = $current;
         $branch->settings = $settings;
         $branch->save();
+        $this->forgetBranchCache((int) $branch->id);
 
         if ($permissionUpdates !== []) {
             return $this->mergePermissions($branch->refresh(), $permissionUpdates);
@@ -519,6 +576,7 @@ class BranchFeatureService
         $branch->settings = $settings;
         $branch->save();
         $branch->refresh();
+        $this->forgetBranchCache((int) $branch->id);
 
         $features = [];
         foreach ($this->catalog() as $module) {
@@ -528,6 +586,7 @@ class BranchFeatureService
         $settings['features'] = $features;
         $branch->settings = $settings;
         $branch->save();
+        $this->forgetBranchCache((int) $branch->id);
 
         return $branch->refresh();
     }
@@ -635,6 +694,22 @@ class BranchFeatureService
      */
     public function branchIdsForUser(User $user): array
     {
+        $cacheKey = (int) $user->id;
+        if (isset($this->branchIdsCache[$cacheKey])) {
+            return $this->branchIdsCache[$cacheKey];
+        }
+
+        $ids = $this->resolveBranchIdsForUser($user);
+        $this->branchIdsCache[$cacheKey] = $ids;
+
+        return $ids;
+    }
+
+    /**
+     * @return list<int>
+     */
+    protected function resolveBranchIdsForUser(User $user): array
+    {
         if ($user->role === 'SuperAdmin') {
             $schoolId = null;
             if ($user->branch_id) {
@@ -688,7 +763,12 @@ class BranchFeatureService
      */
     protected function userHasCrossBranchAccess(User $user): bool
     {
-        return DB::table('user_roles')
+        $cacheKey = (int) $user->id;
+        if (array_key_exists($cacheKey, $this->crossBranchCache)) {
+            return $this->crossBranchCache[$cacheKey];
+        }
+
+        $allowed = DB::table('user_roles')
             ->join('role_permissions', 'user_roles.role_id', '=', 'role_permissions.role_id')
             ->join('permissions', 'role_permissions.permission_id', '=', 'permissions.id')
             ->where('user_roles.user_id', $user->id)
@@ -698,6 +778,10 @@ class BranchFeatureService
                 'system.view_all_branches',
             ])
             ->exists();
+
+        $this->crossBranchCache[$cacheKey] = $allowed;
+
+        return $allowed;
     }
 
     /**
@@ -733,7 +817,89 @@ class BranchFeatureService
 
     protected function permissionExists(string $slug): bool
     {
-        return $this->permissionCatalog()->contains(fn (Permission $permission) => $permission->slug === $slug);
+        if ($this->permissionSlugSet === null) {
+            $this->permissionSlugSet = [];
+            foreach ($this->permissionCatalog() as $permission) {
+                $this->permissionSlugSet[$permission->slug] = true;
+            }
+        }
+
+        return isset($this->permissionSlugSet[$slug]);
+    }
+
+    protected function branchById(?int $branchId): ?Branch
+    {
+        if (! $branchId) {
+            return null;
+        }
+
+        if (! array_key_exists($branchId, $this->branchCache)) {
+            $this->branchCache[$branchId] = Branch::query()->find($branchId);
+        }
+
+        return $this->branchCache[$branchId];
+    }
+
+    /**
+     * @return array<string, bool>
+     */
+    protected function campusAllowedPermissionMap(?Branch $branch): array
+    {
+        $cacheKey = 'b'.($branch?->id ?? 0);
+        if (isset($this->allowedPermissionMapCache[$cacheKey])) {
+            return $this->allowedPermissionMapCache[$cacheKey];
+        }
+
+        $enabled = $this->permissionEnabledMap($branch);
+        $map = [];
+        foreach ($enabled as $slug => $isEnabled) {
+            $map[$slug] = $isEnabled && $this->campusAllowsPermission($branch, $slug);
+        }
+
+        $this->allowedPermissionMapCache[$cacheKey] = $map;
+
+        return $map;
+    }
+
+    /**
+     * @param  list<int>  $branchIds
+     * @return array<string, bool>
+     */
+    protected function unionAllowedPermissionMap(array $branchIds): array
+    {
+        $map = [];
+        foreach ($this->permissionCatalog() as $permission) {
+            $map[$permission->slug] = false;
+        }
+
+        if ($branchIds === []) {
+            foreach ($map as $slug => $_) {
+                $map[$slug] = true;
+            }
+
+            return $map;
+        }
+
+        foreach ($branchIds as $id) {
+            $branchMap = $this->campusAllowedPermissionMap($this->branchById($id));
+            foreach ($map as $slug => $enabled) {
+                if (! $enabled && ($branchMap[$slug] ?? true)) {
+                    $map[$slug] = true;
+                }
+            }
+        }
+
+        return $map;
+    }
+
+    protected function forgetBranchCache(int $branchId): void
+    {
+        unset(
+            $this->branchCache[$branchId],
+            $this->permissionMapCache['b'.$branchId],
+            $this->allowedPermissionMapCache['b'.$branchId],
+            $this->moduleMapCache['b'.$branchId]
+        );
     }
 
     /**
