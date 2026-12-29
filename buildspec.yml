@@ -1,0 +1,22 @@
+version: 0.2
+
+phases:
+  build:
+    commands:
+      - echo "Validating Laravel production source"
+      - test -f artisan
+      - test -f composer.json
+      - test -f composer.lock
+      - test -f scripts/deploy-production.sh
+      - test -f routes/company-portal.php
+      - grep -q "branch-permissions" routes/company-portal.php
+      - echo "Laravel source checks passed"
+
+artifacts:
+  files:
+    - "**/*"
+  exclude-paths:
+    - .git/**/*
+    - vendor/**/*
+    - storage/logs/**/*
+    - node_modules/**/*
