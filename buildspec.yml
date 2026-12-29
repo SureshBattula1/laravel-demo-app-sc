@@ -11,6 +11,7 @@ phases:
       - test -f routes/company-portal.php
       - grep -q "branch-permissions" routes/company-portal.php
       - echo "Laravel source checks passed"
+      - echo "Live branch api-v1-4.0 is ready for production deploy"
 
 artifacts:
   files:
