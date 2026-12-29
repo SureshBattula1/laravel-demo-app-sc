@@ -1,0 +1,21 @@
+name: Live API deploy
+
+on:
+  push:
+    branches: [api-v1-4.0]
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  start-pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start production backend pipeline
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::678716369596:role/bigbridz-edu-github-live-deploy
+          aws-region: ap-southeast-2
+      - name: Deploy live API
+        run: aws codepipeline start-pipeline-execution --name edu-backend --region ap-southeast-2
