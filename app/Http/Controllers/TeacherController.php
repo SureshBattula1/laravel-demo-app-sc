@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\CsvExportService;
 use App\Services\ExportService;
 use App\Services\PdfExportService;
+use App\Support\ProfileFieldPolicy;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -73,11 +74,6 @@ class TeacherController extends Controller
             // 🔥 APPLY BRANCH FILTERING - Restrict to accessible branches
             $accessibleBranchIds = $this->permissionScopedBranchIds($request);
             $user = $request->user();
-
-            // 🔒 A Teacher may only ever see their OWN record (own-record isolation)
-            if ($user && $user->role === 'Teacher') {
-                $query->where('user_id', $user->id);
-            }
 
             if ($user && $user->role === 'SuperAdmin' && ! empty($user->company_id) && ! $request->filled('branch_id')) {
                 // SuperAdmin company context: filter by company via SQL subquery (fast, avoids big whereIn lists).
@@ -181,12 +177,20 @@ class TeacherController extends Controller
 
             // Apply pagination and sorting (default: 25 per page, sorted by employee_id asc)
             $teachers = $this->paginateAndSort($query, $request, $sortableColumns, 'employee_id', 'asc');
+            $items = $teachers->items();
+            if ($user && $user->role === 'Teacher') {
+                $items = collect($items)->map(function ($teacher) {
+                    $data = $teacher instanceof Teacher ? $teacher->toArray() : (array) $teacher;
+
+                    return ProfileFieldPolicy::filterTeacherDirectory($data);
+                })->all();
+            }
 
             // Return standardized paginated response
             return response()->json([
                 'success' => true,
                 'message' => 'Teachers retrieved successfully',
-                'data' => $teachers->items(),
+                'data' => $items,
                 'meta' => [
                     'current_page' => $teachers->currentPage(),
                     'per_page' => $teachers->perPage(),
@@ -221,14 +225,7 @@ class TeacherController extends Controller
 
             $teacher = Teacher::withTrashed()->with(['user', 'branch', 'department'])->findOrFail($id);
 
-            // 🔒 A Teacher may only ever view their OWN record (own-record isolation)
             $authUser = auth()->user();
-            if ($authUser && $authUser->role === 'Teacher' && (int) $teacher->user_id !== (int) $authUser->id) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Teacher not found',
-                ], 404);
-            }
             if ($authUser && strcasecmp((string) $authUser->role, 'Student') === 0) {
                 return response()->json([
                     'success' => false,
@@ -242,9 +239,13 @@ class TeacherController extends Controller
                 ], 404);
             }
 
+            $ownRecord = $authUser && $authUser->role === 'Teacher'
+                && (int) $teacher->user_id === (int) $authUser->id;
+            $teacherData = ProfileFieldPolicy::filterTeacher($teacher->toArray(), $authUser, $ownRecord);
+
             return response()->json([
                 'success' => true,
-                'data' => $teacher,
+                'data' => $teacherData,
             ]);
 
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {

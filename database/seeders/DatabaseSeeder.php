@@ -533,7 +533,7 @@ class DatabaseSeeder extends Seeder
         $teacher = Role::where('slug', 'teacher')->first();
         $teacherPerms = Permission::whereIn('slug', [
             'dashboard.view',
-            'teachers.view', 'teachers.edit', // own record only (scoped in TeacherController)
+            'teachers.view', 'teachers.edit', // view colleagues as directory; edit own record only
             'students.view',
             'fees.view', 'fees.report',
             'student_attendance.view', 'student_attendance.create', 'student_attendance.mark',
@@ -585,6 +585,7 @@ class DatabaseSeeder extends Seeder
         $accountantPerms = Permission::whereIn('slug', [
             'dashboard.view',
             'students.view',
+            'teachers.view',
             'accounts.view', 'accounts.create', 'accounts.edit', 'accounts.delete', 'accounts.approve',
             'transactions.view', 'transactions.create', 'transactions.edit', 'transactions.delete', 'transactions.approve', 'transactions.reject',
             'fees.view', 'fees.create', 'fees.edit', 'fees.delete', 'fees.collect', 'fees.report',

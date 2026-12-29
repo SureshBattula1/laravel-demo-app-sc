@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\BranchFeatureService;
 use App\Services\SchoolAccountAccessService;
 use App\Services\SignInGuard;
+use App\Support\PublicMediaPath;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -512,7 +513,17 @@ class AuthController extends Controller
             }
 
             if ($request->hasFile('avatar')) {
-                $avatarPath = $request->file('avatar')->store('avatars', 'public');
+                $avatarPath = PublicMediaPath::normalize(
+                    $request->file('avatar')->store('avatars', 'public')
+                );
+                if ($avatarPath === null) {
+                    DB::rollBack();
+
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Profile photo could not be saved',
+                    ], 500);
+                }
                 $updateData['avatar'] = $avatarPath;
             }
 

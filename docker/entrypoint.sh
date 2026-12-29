@@ -66,7 +66,9 @@ else
     echo "Existing database - skipping seed."
 fi
 
-php artisan storage:link --force 2>/dev/null || true
+# Relative link so a bind-mounted public/ tree also works for host nginx.
+rm -f public/storage
+ln -s ../storage/app/public public/storage
 chmod -R ug+rwx storage bootstrap/cache 2>/dev/null || true
 
 if [ -n "${APP_URL:-}" ]; then

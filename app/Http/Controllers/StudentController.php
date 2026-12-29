@@ -11,6 +11,7 @@ use App\Services\AcademicYearContext;
 use App\Services\CsvExportService;
 use App\Services\PdfExportService;
 use App\Services\StudentFeeAutoAssignService;
+use App\Support\ProfileFieldPolicy;
 use App\Support\StudentEnrollmentScope;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -401,6 +402,10 @@ class StudentController extends Controller
                 }
             }
 
+            $ownRecord = $user && strcasecmp((string) $user->role, 'Student') === 0
+                && (int) ($studentData['user_id'] ?? 0) === (int) $user->id;
+            $studentData = ProfileFieldPolicy::filterStudent($studentData, $user, $ownRecord);
+
             return response()->json([
                 'success' => true,
                 'data' => $studentData,
@@ -483,6 +488,7 @@ class StudentController extends Controller
                     'students.medical_history',
                     'students.allergies',
                     'students.student_status',
+                    'students.aadhaar_number',
                     'students.profile_picture',
                     'students.created_at',
                     'students.updated_at',
@@ -515,6 +521,10 @@ class StudentController extends Controller
             if (isset($studentData['branch']) && is_string($studentData['branch'])) {
                 $studentData['branch'] = json_decode($studentData['branch']);
             }
+
+            $ownRecord = $user && strcasecmp((string) $user->role, 'Student') === 0
+                && (int) ($studentData['user_id'] ?? 0) === (int) $user->id;
+            $studentData = ProfileFieldPolicy::filterStudent($studentData, $user, $ownRecord);
 
             return response()->json([
                 'success' => true,

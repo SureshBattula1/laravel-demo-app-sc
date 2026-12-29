@@ -48,7 +48,7 @@ class GlobalSearchController extends Controller
             $perPage = max(1, min(100, (int) $request->get('per_page', 25)));
             $paginator = $query->paginate($perPage);
 
-            $data = collect($paginator->items())->map(fn ($row) => $this->shapeRow($row))->toArray();
+            $data = collect($paginator->items())->map(fn ($row) => $this->shapeRow($row, $request->user()))->toArray();
 
             return response()->json([
                 'success' => true,
@@ -93,12 +93,18 @@ class GlobalSearchController extends Controller
             $rows = $query ? \App\Support\ExportSelection::constrain($query->get(), $request) : collect();
 
             // Flatten to the export column shape (branch_name, name, category, phone, email).
-            $exportData = $rows->map(function ($row) {
+            $hideTeacherPhone = $request->user()?->role === 'Teacher';
+            $exportData = $rows->map(function ($row) use ($hideTeacherPhone) {
+                $phone = $row->phone;
+                if ($hideTeacherPhone && ($row->result_type ?? '') === 'teacher') {
+                    $phone = null;
+                }
+
                 return (object) [
                     'branch_name' => $row->branch_name,
                     'name' => $row->name,
                     'category' => ucfirst((string) $row->category),
-                    'phone' => $row->phone,
+                    'phone' => $phone,
                     'email' => $row->email,
                 ];
             });
@@ -238,10 +244,6 @@ class GlobalSearchController extends Controller
                 $teachers->where('teachers.school_id', $schoolId);
             }
 
-            if ($user && $user->role === 'Teacher') {
-                $teachers->where('teachers.user_id', $user->id);
-            }
-
             $this->applyBranchScope($teachers, 'teachers.branch_id', $this->enabledBranchIdsForPermission($request, 'teachers.view'));
 
             if ($branchId) {
@@ -280,15 +282,20 @@ class GlobalSearchController extends Controller
     /**
      * Reshape a raw union row into the API response item.
      */
-    private function shapeRow($row): array
+    private function shapeRow($row, $user = null): array
     {
+        $phone = $row->phone;
+        if ($user && $user->role === 'Teacher' && ($row->result_type ?? '') === 'teacher') {
+            $phone = null;
+        }
+
         return [
             'id' => $row->id,
             'type' => $row->result_type,   // 'student' | 'teacher' — drives the profile link
             'category' => $row->category,  // student | teacher | accountant | staff
             'name' => $row->name,
             'email' => $row->email,
-            'phone' => $row->phone,
+            'phone' => $phone,
             'branch' => [
                 'id' => $row->branch_id,
                 'name' => $row->branch_name,

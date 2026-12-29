@@ -28,10 +28,17 @@ if [ "$(id -u)" -eq 0 ]; then
   chmod 640 "${APP_DIR}/.env"
 fi
 
+# PHP-FPM runs as www-data and must be able to write uploaded photos.
+chown -R "${APP_USER}:${APP_GROUP}" "${APP_DIR}/storage" "${APP_DIR}/bootstrap/cache"
+find "${APP_DIR}/storage" "${APP_DIR}/bootstrap/cache" -type d -exec chmod ug+rwx,g+s {} \;
+find "${APP_DIR}/storage" "${APP_DIR}/bootstrap/cache" -type f -exec chmod ug+rw {} \;
+
 composer install --no-dev --optimize-autoloader --no-interaction --ignore-platform-req=php
 
 sudo docker exec "${CONTAINER}" php artisan migrate --force
-sudo docker exec "${CONTAINER}" php artisan storage:link --force || true
+# Host nginx serves APP_DIR/public. A relative link works on the host and
+# inside the PHP container; artisan storage:link writes /var/www/html/...
+ln -sfn ../storage/app/public "${APP_DIR}/public/storage"
 sudo docker exec "${CONTAINER}" php artisan config:clear
 sudo docker exec "${CONTAINER}" php artisan config:cache
 sudo docker exec "${CONTAINER}" php artisan route:cache

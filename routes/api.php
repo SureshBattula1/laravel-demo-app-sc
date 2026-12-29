@@ -248,10 +248,10 @@ Route::middleware(['auth:sanctum', 'school.account.active', 'throttle:180,1'])->
         ->middleware('permission:search.global');
 
     // Teacher Routes
-    Route::get('teachers', [TeacherController::class, 'index'])->middleware('permission:teachers.view');
+    Route::get('teachers', [TeacherController::class, 'index'])->middleware('permission.any:teachers.view,accounts.view');
     Route::post('teachers', [TeacherController::class, 'store'])->middleware('permission:teachers.create');
         Route::get('teachers/export', [TeacherController::class, 'export'])->middleware('permission:teachers.export');
-    Route::get('teachers/{id}', [TeacherController::class, 'show'])->middleware('permission:teachers.view');
+    Route::get('teachers/{id}', [TeacherController::class, 'show'])->middleware('permission.any:teachers.view,accounts.view');
     Route::put('teachers/{id}', [TeacherController::class, 'update'])->middleware('permission:teachers.edit');
     Route::delete('teachers/{id}', [TeacherController::class, 'destroy'])->middleware('permission:teachers.delete');
     Route::post('teachers/{id}/restore', [TeacherController::class, 'restore'])->middleware('permission:teachers.delete');

@@ -527,6 +527,14 @@ class AttendanceController extends Controller
                 ], 404);
             }
 
+            $authUser = request()->user();
+            if ($authUser && $authUser->role === 'Teacher' && (int) $teacherId !== (int) $authUser->id) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Teacher not found',
+                ], 404);
+            }
+
             // OPTIMIZED: Build base query with filters
             $baseQuery = DB::table('teacher_attendance')
                 ->where('teacher_id', $teacherId);
